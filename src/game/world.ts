@@ -1088,12 +1088,15 @@ export class World {
    * 세 가지가 겹쳐 "따라오다 못 먹는" 보석이 자주 생겼다.
    *  1. **자석 범위를 벗어나면 추적이 끊겼다.** 플레이어가 계속 이동하면 보석이
    *     범위 밖으로 밀려나 관성만 남은 채 날아가 버렸다.
-   *  2. **가속만 더했다.** 이미 반대로 날고 있는 보석은 방향을 되돌리는 데 0.6초가
-   *     걸려 플레이어를 크게 돌아 지나쳤다.
+   *  2. **속도를 목표 방향으로 섞었다(가속·블렌딩).** 섞으면 **수직 성분이 남고**,
+   *     플레이어가 움직여 목표 방향이 계속 회전하면 그 수직 성분이 해소되지 않아
+   *     보석이 나선을 그리며 엉뚱한 곳으로 날아갔다. 이것이 회전의 원인이었다.
    *  3. **점으로만 판정했다.** 최고 속력이면 한 프레임에 15 단위를 건너뛰어
    *     픽업 반경(23)을 스쳐 지나가는 경우가 생겼다.
    *
-   * 원작처럼 **한 번 끌린 보석은 반드시 먹힌다**를 보장한다.
+   * 그래서 **곡선 추적을 버렸다.** 목표점을 조준해 두고, 플레이어가 그 점에서
+   * 벗어나면 **다시 조준해 새 직선을 그린다.** 속도에 수직 성분이 아예 생기지
+   * 않으므로 원리적으로 회전할 수 없다. 속력만 가속으로 붙인다.
    */
   private stepGems(dt: number) {
     const p = this.player;
@@ -1103,19 +1106,27 @@ export class World {
     this.gems.forEach((g) => {
       const x0 = g.x;
       const y0 = g.y;
-      const dx = p.x - g.x;
-      const dy = p.y - g.y;
-      const d = Math.hypot(dx, dy) || 1;
 
-      // 한 번 범위에 들어오면 계속 따라온다 — 범위를 벗어나도 풀리지 않는다
-      if (!g.homing && d < magnet) g.homing = true;
+      if (!g.homing) {
+        const dx = p.x - g.x;
+        const dy = p.y - g.y;
+        if (dx * dx + dy * dy < magnet * magnet) {
+          g.homing = true;
+          // 진입 순간의 속력을 이어받아 갑자기 멈춘 것처럼 보이지 않게 한다
+          g.speed = Math.hypot(g.vx, g.vy);
+        }
+      }
 
       if (g.homing) {
         g.speed = Math.min(B.gem.maxSpeed, g.speed + B.gem.pullAccel * dt);
-        // 가속이 아니라 **속도 자체를 플레이어 방향으로 돌린다**. 지나치지 않는다
-        const k = 1 - Math.exp(-B.gem.turnRate * dt);
-        g.vx += ((dx / d) * g.speed - g.vx) * k;
-        g.vy += ((dy / d) * g.speed - g.vy) * k;
+        // **매 프레임 플레이어를 다시 조준한다.** 조준점을 붙잡아 두면 플레이어가
+        // 움직인 만큼 어긋나 수직 성분이 생기고, 그게 쌓이면 회전으로 보인다.
+        const ax = p.x - g.x;
+        const ay = p.y - g.y;
+        const ad = Math.hypot(ax, ay) || 1;
+        // 속도를 **섞지 않고 덮어쓴다.** 수직 성분이 항상 0 이라 회전할 수 없다
+        g.vx = (ax / ad) * g.speed;
+        g.vy = (ay / ad) * g.speed;
       }
 
       g.x += g.vx * dt;
