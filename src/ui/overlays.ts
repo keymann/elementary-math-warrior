@@ -125,9 +125,10 @@ export function showAwaken(parent: HTMLElement, e: Evolution, emoji: string): Pr
     el.innerHTML = `<div class="line">✨ 각성! ✨</div><div class="name">${emoji} ${e.result}</div>
       <div class="from">${e.base} + ${e.partner}</div>`;
     parent.appendChild(el);
+    // CSS 애니메이션(2.4s)이 끝난 뒤에 치운다
     setTimeout(() => {
       el.remove();
       resolve();
-    }, 1800);
+    }, 2400);
   });
 }

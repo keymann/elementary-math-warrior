@@ -41,7 +41,7 @@ export const CUES: Cue[] = [
  * 빈도를 한 번 더(총 2배) 낮추면서 78 → 112 로 늘렸다.
  * **주의: 미믹은 문항 공급원이자 XP 공급원이다.** 주기를 늘리면 자석 아이템도 같이
  * 줄어 레벨업이 떨어진다(78초로 올렸을 때 18.2 → 15.0 회). 그래서 문항 감축의
- * 주력은 `level.quizEveryLevels` 로 옮기고, 여기서는 보조로만 손댄다.
+ * 주력은 `level.quizPerLevelUp` 로 옮기고, 여기서는 보조로만 손댄다.
  */
 export const STAR_FIRST = 16;
 export const STAR_EVERY = 155;

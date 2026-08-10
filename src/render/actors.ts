@@ -26,6 +26,8 @@ export type ActorState = {
   levelUp: number;
   /** 색약 모드 — 색 외에 형태로도 상태를 알린다 */
   colorSafe: boolean;
+  /** 스킨 번호 (HERO_SKINS 인덱스). 능력에는 영향이 없다 */
+  skin?: number;
 };
 
 const px = (ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, fill: string) => {
@@ -35,16 +37,35 @@ const px = (ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: n
 
 /* ─────────────────────────── 주인공 ─────────────────────────── */
 
-const HERO = {
-  skin: '#f0c08a',
-  skinDark: '#d9a76c',
-  hair: '#4a3325',
-  shirt: '#3aa657',
-  shirtDark: '#2c7f43',
-  pants: '#3b5fa8',
-  boot: '#3a2f27',
-  eye: '#243447',
+export type HeroSkin = {
+  name: string;
+  skin: string;
+  skinDark: string;
+  hair: string;
+  shirt: string;
+  shirtDark: string;
+  pants: string;
+  boot: string;
+  eye: string;
 };
+
+/**
+ * 주인공 스킨.
+ *
+ * 한 반이 같이 하면 화면이 전부 똑같아 "내 캐릭터"라는 느낌이 없다.
+ * 판마다 다른 모습으로 시작하면 그것만으로 애착이 생긴다.
+ * 능력치는 전부 같다 — **보이는 것만 다르다.** 성능 차이를 두면 뽑기가 되어 버린다.
+ */
+export const HERO_SKINS: HeroSkin[] = [
+  { name: '초록 용사', skin: '#f0c08a', skinDark: '#d9a76c', hair: '#4a3325', shirt: '#3aa657', shirtDark: '#2c7f43', pants: '#3b5fa8', boot: '#3a2f27', eye: '#243447' },
+  { name: '푸른 탐험가', skin: '#f5cd9c', skinDark: '#dcae76', hair: '#2b2b3a', shirt: '#3f7fd6', shirtDark: '#2f60a6', pants: '#3a4152', boot: '#2c2c33', eye: '#1e2b3d' },
+  { name: '주황 모험가', skin: '#e8b083', skinDark: '#cf9563', hair: '#8a4a1e', shirt: '#e8853d', shirtDark: '#c26a2b', pants: '#54452f', boot: '#3a2b1d', eye: '#33241a' },
+  { name: '보라 마법사', skin: '#f2c9a8', skinDark: '#d8ab86', hair: '#3a2b4a', shirt: '#8b6bd9', shirtDark: '#6a4fb0', pants: '#40365c', boot: '#2e2740', eye: '#2a2036' },
+  { name: '분홍 요정', skin: '#f7d3b0', skinDark: '#e0b48c', hair: '#7a3550', shirt: '#e2688f', shirtDark: '#bd4f72', pants: '#5b3f52', boot: '#3d2c38', eye: '#33202b' },
+  { name: '하양 기사', skin: '#eec49a', skinDark: '#d4a679', hair: '#c9c2b4', shirt: '#dfe3e8', shirtDark: '#b6bcc4', pants: '#5a6270', boot: '#3b414c', eye: '#26303d' },
+];
+
+export const heroSkinCount = HERO_SKINS.length;
 
 /**
  * 블록 용사. 8칸 폭 기준으로 그리고 size 로 배율을 잡는다.
@@ -57,9 +78,12 @@ export function drawHero(
   size: number,
   st: ActorState,
 ) {
+  const HERO = HERO_SKINS[(st.skin ?? 0) % HERO_SKINS.length];
   const u = size / 8; // 한 블록 크기
   const swing = Math.sin(st.walk * Math.PI * 2);
-  const bob = Math.abs(Math.cos(st.walk * Math.PI * 2)) * u * 0.35;
+  // 걸음 주기를 늦춘 만큼(46 → 155) 한 걸음의 폭은 키운다.
+  // 주기만 늦추면 종종거림이 사라지는 대신 거의 멈춰 선 것처럼 보인다
+  const bob = Math.abs(Math.cos(st.walk * Math.PI * 2)) * u * 0.5;
 
   /**
    * 피격 반동 — 붉은 덮개만으로는 "맞았다"가 몸에 남지 않는다.
@@ -87,7 +111,7 @@ export function drawHero(
   ctx.globalAlpha = 1;
 
   // 다리 (걷기: 앞뒤로 교차)
-  const legSwing = swing * u * 1.1;
+  const legSwing = swing * u * 1.6;
   px(ctx, -1.9 * u + legSwing, 1.6 * u, 1.7 * u, 2.2 * u, HERO.pants);
   px(ctx, 0.2 * u - legSwing, 1.6 * u, 1.7 * u, 2.2 * u, HERO.pants);
   px(ctx, -1.9 * u + legSwing, 3.3 * u, 1.7 * u, 0.7 * u, HERO.boot);
@@ -164,9 +188,11 @@ export function drawHero(
  * 시작 화면에 🦔 이모지를 세워 두면 게임에 들어간 순간 다른 캐릭터가 나온다.
  * **고를 때 본 모습과 조종하는 모습이 같아야** 한다. 캔버스에 한 번 구워 재사용한다.
  */
-let heroPortrait: string | null = null;
-export function heroPortraitUrl(size = 96): string {
-  if (heroPortrait) return heroPortrait;
+const heroPortraits = new Map<string, string>();
+export function heroPortraitUrl(size = 96, skin = 0): string {
+  const key = `${size}@${skin}`;
+  const hit = heroPortraits.get(key);
+  if (hit) return hit;
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   const cv = document.createElement('canvas');
   cv.width = Math.ceil(size * dpr);
@@ -175,10 +201,11 @@ export function heroPortraitUrl(size = 96): string {
   c.setTransform(dpr, 0, 0, dpr, 0, 0);
   // 정지 자세로 그린다 — 카드 안에서 다리가 벌어져 있으면 어색하다
   drawHero(c, size / 2, size * 0.6, size * 0.78, {
-    walk: 0, facing: 1, hurt: 0, hurtT: 0, hurtDx: 1, levelUp: 0, colorSafe: false,
+    walk: 0, facing: 1, hurt: 0, hurtT: 0, hurtDx: 1, levelUp: 0, colorSafe: false, skin,
   });
-  heroPortrait = cv.toDataURL();
-  return heroPortrait;
+  const url = cv.toDataURL();
+  heroPortraits.set(key, url);
+  return url;
 }
 
 /* ─────────────────────────── 적 ─────────────────────────── */
