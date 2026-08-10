@@ -45,6 +45,17 @@ export type Enemy = {
   anim: number;
   lastPid: number;
   lastHitAt: number;
+  /* ── 아래는 특수 적(고양이) 전용 AI 상태. 일반 적은 쓰지 않는다 ── */
+  /** 맴도는 방향 (+1 시계 / -1 반시계) */
+  spin: number;
+  /** 상태 타이머 — 방향 전환·대시 지속에 쓴다 */
+  aiT: number;
+  /** 남은 대시 시간(초). 0보다 크면 도망 중 */
+  dash: number;
+  /** 대시 후 숨 고르는 시간 */
+  rest: number;
+  /** 개체별 위상 — 무리가 한 몸처럼 움직이지 않게 한다 */
+  seed: number;
 };
 
 export type Gem = {
@@ -98,6 +109,12 @@ export type RunEvent =
   | { type: 'awaken'; evolution: Evolution }
   /** 미믹 처치 → 보너스 문제 */
   | { type: 'bonus' }
+  /**
+   * 특수 몬스터(미믹·고양이) 처치 — 사망 연출용.
+   * 일반 적은 한 판에 수천 마리가 죽으므로 이벤트를 내보내지 않는다.
+   * 드물게 등장하는 특수 몬스터만 알려서 연출 비용을 감당 가능하게 둔다.
+   */
+  | { type: 'specialdown'; kind: 'mimic' | 'cat'; x: number; y: number; facing: number }
   /** 초월 수련 — 특별 문제 3개 */
   | { type: 'trial' }
   | { type: 'transcend' }
@@ -203,6 +220,11 @@ export class World {
         anim: 0,
         lastPid: 0,
         lastHitAt: -99,
+        spin: 1,
+        aiT: 0,
+        dash: 0,
+        rest: 0,
+        seed: 0,
       }),
       256,
     );
@@ -399,6 +421,11 @@ export class World {
     e.anim = 0;
     e.lastPid = 0;
     e.lastHitAt = -99;
+    e.spin = this.rng() < 0.5 ? -1 : 1;
+    e.aiT = 0;
+    e.dash = 0;
+    e.rest = 0;
+    e.seed = this.rng() * Math.PI * 2;
     return e;
   }
 
@@ -701,6 +728,17 @@ export class World {
     g.homing = false;
     g.speed = 0;
 
+    if (kind.id === 'mimic' || kind.id === 'cat') {
+      // 죽는 순간의 진행 방향을 넘겨, 쓰러지는 그림이 달리던 쪽을 향하게 한다
+      const fx = e.x - e.px;
+      this.emit({
+        type: 'specialdown',
+        kind: kind.id,
+        x: e.x,
+        y: e.y,
+        facing: Math.abs(fx) > 0.001 ? (fx > 0 ? 1 : -1) : 1,
+      });
+    }
     if (kind.id === 'mimic') this.emit({ type: 'bonus' });
     else if (kind.id === 'cat') this.dropPickup('fish', e.x, e.y);
   }
@@ -732,10 +770,57 @@ export class World {
       const dist = Math.hypot(dx, dy) || 1;
       dx /= dist;
       dy /= dist;
-      // 도망치는 적(고양이)은 가까울 때만 반대로 달린다
-      if (kind.flee && dist < B.special.cat.fleeRadius) {
-        dx = -dx;
-        dy = -dy;
+
+      /**
+       * 도망치는 적(고양이) — 스스로의 패턴으로 움직인다.
+       *
+       * 예전에는 플레이어 방향을 그대로 뒤집기만 했다. 그러면 고양이가 플레이어의
+       * 움직임을 **거울처럼 따라 하는** 것으로 보여서, 쫓는 게 아니라 밀어내는
+       * 느낌이 났다. 이제 두 가지 모드를 가진다.
+       *
+       *  · 맴돌기 — 일정 거리를 유지하며 옆으로 돈다. 가끔 방향을 바꾼다
+       *  · 뿌리치기 — 다가오면 **정면 반대가 아니라 옆으로 꺾어** 짧게 튄다.
+       *    튄 뒤에는 반드시 숨을 고른다. 안 그러면 영원히 못 잡는다
+       */
+      let speedMul = 1;
+      if (kind.flee) {
+        const C = B.special.cat;
+        e.aiT += dt;
+        if (e.dash > 0) e.dash -= dt;
+        else if (e.rest > 0) e.rest -= dt;
+
+        // 가까워졌는데 대시도 휴식도 아니면 튄다
+        if (e.dash <= 0 && e.rest <= 0 && dist < C.fleeRadius) {
+          e.dash = C.dashTime;
+          e.rest = C.dashTime + C.dashRest;
+          e.spin = -e.spin as 1 | -1; // 튈 때마다 꺾는 쪽을 바꾼다
+        }
+
+        if (e.dash > 0) {
+          // 정면 반대에서 jukeAngle 만큼 꺾은 방향
+          const away = Math.atan2(-dy, -dx) + C.jukeAngle * e.spin;
+          dx = Math.cos(away);
+          dy = Math.sin(away);
+          speedMul = C.dashSpeed;
+        } else {
+          // 맴돌기 — 접선 방향 + 목표 반경으로의 약한 보정
+          if (e.aiT > C.turnEvery) {
+            e.aiT = 0;
+            if (this.rng() < 0.5) e.spin = -e.spin as 1 | -1;
+          }
+          const tx = -dy * e.spin;
+          const ty = dx * e.spin;
+          // 너무 멀면 다가오고, 너무 가까우면 물러난다 (-1 ~ 1)
+          const err = Math.max(-1, Math.min(1, (dist - C.orbitRadius) / C.orbitRadius));
+          // 제자리를 도는 것처럼 보이지 않게 개체별 흔들림을 얹는다
+          const wob = Math.sin(this.time * 1.7 + e.seed) * 0.28;
+          dx = tx + (dx * err + tx * wob);
+          dy = ty + (dy * err + ty * wob);
+          const n = Math.hypot(dx, dy) || 1;
+          dx /= n;
+          dy /= n;
+          speedMul = C.orbitSpeed;
+        }
       }
 
       const sepR = kind.radius * 2;
@@ -754,8 +839,8 @@ export class World {
         sy += (oy / d) * w;
       });
 
-      e.x += (dx * kind.speed * enemyMod + sx * B.enemy.separation + e.kx) * dt;
-      e.y += (dy * kind.speed * enemyMod + sy * B.enemy.separation + e.ky) * dt;
+      e.x += (dx * kind.speed * speedMul * enemyMod + sx * B.enemy.separation + e.kx) * dt;
+      e.y += (dy * kind.speed * speedMul * enemyMod + sy * B.enemy.separation + e.ky) * dt;
       // 이동한 거리만큼 애니메이션을 돌린다 — 미믹 뚜껑은 움직일 때만 여닫힌다
       e.anim += Math.hypot(e.x - e.px, e.y - e.py);
       e.kx *= damp;

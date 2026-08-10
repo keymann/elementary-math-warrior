@@ -230,14 +230,20 @@ const creatureCache = new Map<string, HTMLCanvasElement>();
  */
 const CS_PIPS: Record<CreatureId, number> = { basic: 1, swift: 2, swarm: 3, tank: 4, mimic: 5, cat: 6 };
 
+/**
+ * 같은 몬스터라도 상태에 따라 그림이 달라지는 경우가 있어(고양이의 맴돌기/도망)
+ * 캐시 키에 변형 축을 하나 더 둔다. 변형을 쓰지 않는 몬스터는 항상 0 이라
+ * 캐시가 늘어나지 않는다.
+ */
 function creatureSprite(
   id: CreatureId,
   size: number,
   dpr: number,
   frame: number,
   colorSafe: boolean,
+  variant = 0,
 ): HTMLCanvasElement {
-  const key = `${id}@${size}@${dpr}@${frame}@${colorSafe ? 'cs' : 'n'}`;
+  const key = `${id}@${size}@${dpr}@${frame}@${colorSafe ? 'cs' : 'n'}@${variant}`;
   const hit = creatureCache.get(key);
   if (hit) return hit;
 
@@ -248,7 +254,7 @@ function creatureSprite(
   const c = cv.getContext('2d')!;
   c.setTransform(dpr, 0, 0, dpr, 0, 0);
   c.translate(pad, pad);
-  paintCreature(c, id, size, (frame / FRAMES) * Math.PI * 2);
+  paintCreature(c, id, size, (frame / FRAMES) * Math.PI * 2, variant);
   if (colorSafe) paintColorSafeMarks(c, id, size);
   creatureCache.set(key, cv);
   return cv;
@@ -293,6 +299,8 @@ export function drawCreature(
   colorSafe = false,
   /** 피격 반동 진행도 0~1 (1 = 막 맞은 순간) */
   hurt = 0,
+  /** 상태 변형 (고양이: 0 맴돌기 / 1 도망) */
+  variant = 0,
 ) {
   // 개체마다 위상을 어긋나게 해 무리가 한 몸처럼 움직이지 않게 한다
   let phase = Math.floor((anim / ANIM_STEP + cx * 0.017 + cy * 0.011) % FRAMES + FRAMES) % FRAMES;
@@ -308,7 +316,7 @@ export function drawCreature(
     phase = MIMIC_SHOCK_FRAME;
   }
 
-  const sp = creatureSprite(id, size, dpr, phase, colorSafe);
+  const sp = creatureSprite(id, size, dpr, phase, colorSafe, variant);
   const w = sp.width / dpr;
   const h = sp.height / dpr;
 
@@ -346,7 +354,7 @@ export function drawCreature(
 }
 
 /** 실제 형태를 그리는 부분 — 캐시 생성에만 쓴다 */
-function paintCreature(ctx: CanvasRenderingContext2D, id: CreatureId, size: number, phase: number) {
+function paintCreature(ctx: CanvasRenderingContext2D, id: CreatureId, size: number, phase: number, variant = 0) {
   const u = size / 8;
   const b = Math.sin(phase);
   ctx.save();
@@ -451,13 +459,81 @@ function paintCreature(ctx: CanvasRenderingContext2D, id: CreatureId, size: numb
       break;
     }
     case 'cat': {
-      // 생선 도둑 — 꼬리가 살랑인다
-      px(ctx, -1.8 * u, -1.2 * u, 3.6 * u, 2.6 * u, '#e0a86b');
-      px(ctx, -1.8 * u, -2.2 * u, 0.9 * u, 1.1 * u, '#e0a86b'); // 귀
-      px(ctx, 0.9 * u, -2.2 * u, 0.9 * u, 1.1 * u, '#e0a86b');
-      px(ctx, 1.7 * u, -0.4 * u + b * 0.5 * u, 1.4 * u, 0.5 * u, '#c98f52'); // 꼬리
-      px(ctx, -1.1 * u, -0.5 * u, 0.6 * u, 0.6 * u, '#2b2b2b');
-      px(ctx, 0.5 * u, -0.5 * u, 0.6 * u, 0.6 * u, '#2b2b2b');
+      /**
+       * 생선 도둑 고양이.
+       *
+       * variant 0 — 맴돌기: 앞발로 생선을 **들었다 내렸다** 하며 약 올린다
+       * variant 1 — 도망: 몸을 낮게 늘이고 생선을 **입에 물고** 네 다리로 질주한다
+       *
+       * 상태가 그림으로 구분돼야 "지금 쫓을 수 있는지"를 눈으로 안다.
+       */
+      const FUR = '#e0a86b';
+      const FUR_D = '#c98f52';
+      const FISH = '#8fc7e8';
+      const FISH_D = '#5f9dc4';
+      const fleeing = variant === 1;
+
+      if (fleeing) {
+        // 달릴 때는 몸이 앞으로 늘어난다
+        px(ctx, -2.4 * u, -0.9 * u, 4.6 * u, 2.0 * u, FUR);
+        px(ctx, -2.4 * u, 0.5 * u, 4.6 * u, 0.6 * u, FUR_D); // 배 그늘
+        // 네 다리 — 앞뒤가 교차하며 뻗는다
+        const g1 = b * 1.0;
+        const g2 = -b * 1.0;
+        px(ctx, -2.0 * u + g1 * u, 1.1 * u, 0.7 * u, 1.2 * u, FUR_D);
+        px(ctx, -0.9 * u + g2 * u, 1.1 * u, 0.7 * u, 1.2 * u, FUR_D);
+        px(ctx, 0.6 * u + g1 * u, 1.1 * u, 0.7 * u, 1.2 * u, FUR_D);
+        px(ctx, 1.6 * u + g2 * u, 1.1 * u, 0.7 * u, 1.2 * u, FUR_D);
+        // 꼬리는 뒤로 곧게 뻗어 속도감을 준다
+        px(ctx, -3.9 * u, -0.9 * u + b * 0.28 * u, 1.7 * u, 0.45 * u, FUR_D);
+        // 머리 (앞쪽)
+        px(ctx, 1.5 * u, -1.9 * u, 2.1 * u, 1.9 * u, FUR);
+        px(ctx, 1.5 * u, -2.7 * u, 0.7 * u, 0.9 * u, FUR); // 귀 — 뒤로 눕는다
+        px(ctx, 2.7 * u, -2.6 * u, 0.7 * u, 0.8 * u, FUR);
+        px(ctx, 2.5 * u, -1.4 * u, 0.5 * u, 0.5 * u, '#2b2b2b'); // 눈
+        // 입에 문 생선
+        px(ctx, 3.0 * u, -0.7 * u, 1.8 * u, 0.7 * u, FISH);
+        px(ctx, 4.6 * u, -0.9 * u, 0.6 * u, 1.1 * u, FISH_D); // 꼬리지느러미
+        px(ctx, 3.3 * u, -0.55 * u, 0.25 * u, 0.25 * u, '#1c3d52'); // 눈
+      } else {
+        // 앉아서 생선을 들었다 내렸다 한다
+        const lift = (Math.sin(phase) + 1) / 2; // 0~1
+        px(ctx, -1.8 * u, -1.2 * u, 3.6 * u, 2.6 * u, FUR);
+        px(ctx, -1.8 * u, 0.9 * u, 3.6 * u, 0.5 * u, FUR_D);
+        // 귀
+        ctx.fillStyle = FUR;
+        for (const ex of [-1.8, 0.9]) {
+          ctx.beginPath();
+          ctx.moveTo(ex * u, -1.2 * u);
+          ctx.lineTo((ex + 0.45) * u, -2.5 * u);
+          ctx.lineTo((ex + 0.9) * u, -1.2 * u);
+          ctx.closePath();
+          ctx.fill();
+        }
+        // 꼬리 — 살랑인다
+        px(ctx, 1.7 * u, -0.4 * u + b * 0.5 * u, 1.5 * u, 0.5 * u, FUR_D);
+        // 눈·코·수염
+        px(ctx, -1.05 * u, -0.55 * u, 0.55 * u, 0.6 * u, '#2b2b2b');
+        px(ctx, 0.5 * u, -0.55 * u, 0.55 * u, 0.6 * u, '#2b2b2b');
+        px(ctx, -0.2 * u, 0.25 * u, 0.4 * u, 0.3 * u, '#a8623f');
+        ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+        ctx.lineWidth = Math.max(0.6, u * 0.11);
+        for (const sy2 of [0.1, 0.45]) {
+          ctx.beginPath();
+          ctx.moveTo(-0.9 * u, sy2 * u);
+          ctx.lineTo(-2.4 * u, (sy2 - 0.25) * u);
+          ctx.moveTo(0.9 * u, sy2 * u);
+          ctx.lineTo(2.4 * u, (sy2 - 0.25) * u);
+          ctx.stroke();
+        }
+        // 앞발로 생선을 들어 올린다 — lift 만큼 위로
+        const fy = (-1.9 - lift * 1.5) * u;
+        px(ctx, -1.5 * u, fy + 0.9 * u, 0.7 * u, 1.2 * u, FUR); // 앞발
+        px(ctx, 0.8 * u, fy + 0.9 * u, 0.7 * u, 1.2 * u, FUR);
+        px(ctx, -1.5 * u, fy, 3.0 * u, 0.8 * u, FISH);
+        px(ctx, 1.5 * u, fy - 0.25 * u, 0.7 * u, 1.3 * u, FISH_D);
+        px(ctx, -1.1 * u, fy + 0.2 * u, 0.3 * u, 0.3 * u, '#1c3d52');
+      }
       break;
     }
   }
@@ -790,4 +866,82 @@ export function drawBoss(
     ctx.stroke();
     ctx.restore();
   }
+}
+
+/**
+ * 특수 몬스터 사망 연출.
+ *
+ * 일반 적은 한 판에 수천 마리가 죽으므로 연출을 붙이지 않는다. 드물게 나오는
+ * 미믹·고양이만 **쓰러지는 과정**을 보여 준다. 그냥 사라지면 "내가 잡은 게 맞나"가
+ * 남지 않는다.
+ *
+ * @param t 0(막 죽음) → 1(사라짐)
+ */
+export function drawDeath(
+  ctx: CanvasRenderingContext2D,
+  id: 'mimic' | 'cat',
+  cx: number,
+  cy: number,
+  size: number,
+  t: number,
+  facing: number,
+) {
+  const u = size / 8;
+  const k = Math.max(0, Math.min(1, t));
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, 1 - k * k); // 끝에서 빠르게 사라진다
+
+  if (id === 'cat') {
+    // 뒤집혀 넘어가며 다리가 허공을 젓는다
+    ctx.translate(cx, cy + Math.sin(k * Math.PI) * -size * 0.22); // 살짝 튀어올랐다 떨어진다
+    ctx.rotate(facing * k * Math.PI * 0.62); // 옆으로 넘어간다
+    px(ctx, -1.8 * u, -1.2 * u, 3.6 * u, 2.6 * u, '#e0a86b');
+    px(ctx, -1.8 * u, 0.9 * u, 3.6 * u, 0.5 * u, '#c98f52');
+    // 다리 — 위로 뻗어 파닥인다
+    const kick = Math.sin(k * Math.PI * 5) * 0.5;
+    for (const lx of [-1.4, -0.3, 0.7]) {
+      px(ctx, lx * u, (-2.1 + kick) * u, 0.6 * u, 1.2 * u, '#c98f52');
+    }
+    // 감은 눈 (× 표시)
+    ctx.strokeStyle = '#2b2b2b';
+    ctx.lineWidth = Math.max(1, u * 0.24);
+    for (const ex of [-0.85, 0.6]) {
+      ctx.beginPath();
+      ctx.moveTo((ex - 0.28) * u, -0.85 * u);
+      ctx.lineTo((ex + 0.28) * u, -0.25 * u);
+      ctx.moveTo((ex + 0.28) * u, -0.85 * u);
+      ctx.lineTo((ex - 0.28) * u, -0.25 * u);
+      ctx.stroke();
+    }
+    ctx.restore();
+    // 놓친 생선이 포물선을 그리며 튀어 나간다 — 회전과 무관하게 그린다
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, 1 - k);
+    const fx = cx + facing * k * size * 1.15;
+    const fy = cy - Math.sin(k * Math.PI) * size * 0.85;
+    ctx.translate(fx, fy);
+    ctx.rotate(k * facing * 5);
+    px(ctx, -1.5 * u, -0.4 * u, 3.0 * u, 0.8 * u, '#8fc7e8');
+    px(ctx, 1.5 * u, -0.65 * u, 0.7 * u, 1.3 * u, '#5f9dc4');
+    ctx.restore();
+    return;
+  }
+
+  // 미믹 — 뚜껑이 날아가고 상자가 주저앉는다
+  ctx.translate(cx, cy);
+  const squash = 1 - k * 0.45;
+  ctx.save();
+  ctx.scale(1 + k * 0.3, squash);
+  px(ctx, -2.8 * u, -0.6 * u, 5.6 * u, 3.2 * u, '#8a5a2b');
+  px(ctx, -2.8 * u, 0.3 * u, 5.6 * u, 0.45 * u, '#d9b25a');
+  px(ctx, -0.35 * u, -0.6 * u, 0.7 * u, 3.2 * u, '#d9b25a');
+  ctx.restore();
+  // 뚜껑 — 위로 튀어 회전하며 날아간다
+  ctx.save();
+  ctx.translate(facing * k * size * 0.7, -Math.sin(k * Math.PI) * size * 1.0);
+  ctx.rotate(k * facing * 4.2);
+  px(ctx, -2.8 * u, -0.75 * u, 5.6 * u, 1.5 * u, '#9c6631');
+  px(ctx, -2.8 * u, -0.75 * u, 5.6 * u, 0.45 * u, '#b87d3d');
+  ctx.restore();
+  ctx.restore();
 }

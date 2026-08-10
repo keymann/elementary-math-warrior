@@ -15,7 +15,7 @@ import { Input } from './core/input';
 import { makeRng } from './core/rng';
 import { Viewport } from './render/viewport';
 import { drawJoystick, circle, ring } from './render/draw';
-import { drawBoss, drawCreature, drawHero, heroSkinCount, type ActorState, type CreatureId } from './render/actors';
+import { drawBoss, drawCreature, drawDeath, drawHero, heroSkinCount, type ActorState, type CreatureId } from './render/actors';
 import { drawTerrain, drawArena, BIOMES, biomeAt, roundAt } from './render/terrain';
 import { DecalField } from './render/decals';
 import { drawGem, drawPickup, drawProjectile, drawBossShot, drawShockwave } from './render/items';
@@ -91,6 +91,26 @@ let heroSkin = Math.floor(Math.random() * heroSkinCount);
 const hero: ActorState = { walk: 0, facing: 1, hurt: 0, hurtT: 0, hurtDx: 1, levelUp: 0, colorSafe: false, skin: heroSkin };
 /** 각성 연출 잔여 시간(초) — 화면 전체 섬광·방사광을 그린다 */
 let awakenFx = 0;
+/**
+ * 특수 몬스터 사망 연출.
+ *
+ * 일반 적은 한 판에 수천 마리가 죽으므로 연출을 붙이지 않는다.
+ * 드물게 나오는 미믹·고양이만 다루므로 고정 길이 슬롯을 재사용한다.
+ */
+type DeathFx = { alive: boolean; kind: 'mimic' | 'cat'; x: number; y: number; t: number; facing: number };
+const deathFx: DeathFx[] = Array.from({ length: 12 }, () => ({
+  alive: false, kind: 'cat' as const, x: 0, y: 0, t: 0, facing: 1,
+}));
+const DEATH_FX_TIME = 0.85;
+function pushDeathFx(kind: 'mimic' | 'cat', x: number, y: number, facing: number) {
+  const slot = deathFx.find((d) => !d.alive) ?? deathFx[0];
+  slot.alive = true;
+  slot.kind = kind;
+  slot.x = x;
+  slot.y = y;
+  slot.t = 0;
+  slot.facing = facing;
+}
 /** 지나간 자리가 부서지는 자국 */
 const decals = new DecalField();
 const decalRnd = makeRng(0xd3ca1);
@@ -190,6 +210,9 @@ world.on((e: RunEvent) => {
     case 'hidden':
       banner = { text: '🐉 칠흑의 드래곤이 나타났다!', until: world.time + 3 };
       sound.play('bossAppear');
+      break;
+    case 'specialdown':
+      pushDeathFx(e.kind, e.x, e.y, e.facing);
       break;
     case 'bonus':
       void runBonusFlow();
@@ -355,6 +378,7 @@ function startRun(g: Grade, w: WeaponId) {
   clearRun();
   decals.clear();
   resetSfxCounters();
+  for (const d of deathFx) d.alive = false;
   mode = 'play';
   banner = { text: '🕹️ 드래그하거나 방향키로 움직이자!', until: 4 };
   sound.setRound(0);
@@ -593,7 +617,8 @@ function render(alpha: number, frameDt = 1 / 60) {
       // 색약 모드: 색만으로 구분되지 않도록 테두리 두께를 종류별로 다르게 준다
       if (getSettings().colorSafe) ring(ctx, sx, sy, kind.radius * S, '#fff', 1 + (e.kind % 3));
     } else {
-      drawCreature(ctx, kind.id as CreatureId, sx, sy, kind.radius * 2.2 * S, e.anim, e.flash > 0, vp.dpr, cs, e.hurt / HURT_TIME);
+      // 고양이는 도망 중이면 다른 그림을 쓴다 (dash > 0)
+      drawCreature(ctx, kind.id as CreatureId, sx, sy, kind.radius * 2.2 * S, e.anim, e.flash > 0, vp.dpr, cs, e.hurt / HURT_TIME, e.dash > 0 ? 1 : 0);
     }
   });
 
@@ -610,6 +635,18 @@ function render(alpha: number, frameDt = 1 / 60) {
       pr.vy,
     );
   });
+
+  // 특수 몬스터 사망 연출 — 오버레이가 떠 있어도 실제 프레임 시간으로 진행시킨다
+  for (const d of deathFx) {
+    if (!d.alive) continue;
+    d.t += frameDt / DEATH_FX_TIME;
+    if (d.t >= 1) {
+      d.alive = false;
+      continue;
+    }
+    if (!visible(d.x, d.y)) continue;
+    drawDeath(ctx, d.kind, vp.toScreenX(d.x), vp.toScreenY(d.y), (d.kind === 'mimic' ? 20 : 16) * 2.2 * S, d.t, d.facing);
+  }
 
   world.pickups.forEach((it) => {
     if (!visible(it.x, it.y)) return;
