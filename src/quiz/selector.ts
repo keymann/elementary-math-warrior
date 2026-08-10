@@ -156,6 +156,24 @@ export class QuizSelector {
   }
 
   /**
+   * 재도전용 문항 — **같은 유형의 새 문제.**
+   *
+   * 방금 틀린 문항을 그대로 다시 내면 직전에 본 정답을 누르는 것이라 학습이 아니다.
+   * 같은 유형의 다른 문항을 내야 개념을 다시 묻는 것이 된다.
+   * 그 유형이 소진됐으면 일반 경로로 아무 문항이나 낸다 — 재도전 자체가 막히면 안 된다.
+   */
+  nextLike(quiz: GameQuiz): GameQuiz | null {
+    const same = quiz.itemId.startsWith('x-')
+      ? this.nextExtra(quiz.itemId as ExtraGenId)
+      : this.nextOperator(quiz.itemId);
+    if (same) {
+      this.served++;
+      return same;
+    }
+    return this.next();
+  }
+
+  /**
    * 채점 결과 기록.
    *
    * 첫 시도에 못 맞힌 유형은 **같은 유형의 새 문항**을 잠시 뒤 다시 낸다.

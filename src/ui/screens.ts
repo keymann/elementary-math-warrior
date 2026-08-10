@@ -402,7 +402,7 @@ export class Screens {
           </div>
           ${
             info.retriedCorrect > 0
-              ? `<div class="retried">🔄 다시 도전해서 맞힌 문제 <b>${info.retriedCorrect}개</b>
+              ? `<div class="retried">🔄 새 문제로 다시 도전해서 맞힌 문제 <b>${info.retriedCorrect}개</b>
                    <span class="sub">정답률에는 오답으로, 점수에는 절반만 반영돼요</span></div>`
               : ''
           }

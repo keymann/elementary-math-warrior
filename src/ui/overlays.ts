@@ -14,7 +14,15 @@ import type { Evolution } from '../game/evolution';
 import { PASSIVE_BY_ID } from '../game/stats';
 
 /**
- * 문제 결과.
+ * 오버레이가 돌려주는 **한 문항의 응답.**
+ *
+ * `retry` 는 "틀렸고 정답도 봤는데, 새 문제로 한 번 더 하겠다"는 뜻이다.
+ * 오버레이는 문제를 만들 수 없으므로 새 문항은 흐름(main)이 준비한다.
+ */
+export type QuizAnswer = 'correct' | 'wrong' | 'retry';
+
+/**
+ * 한 출제 슬롯의 **채점 결과.** (오버레이 응답과 구분한다)
  *
  * `retryCorrect` 를 따로 두는 이유 — **정답률과 점수를 다르게 반영해야** 한다.
  * 정답률(표시·칭호)은 첫 시도 기준이라 오답으로 세고, 점수는 절반만 인정한다.
@@ -32,16 +40,19 @@ export class QuizOverlay {
   }
 
   /**
-   * 문제를 띄우고 결과를 돌려준다.
+   * 문제를 띄우고 응답을 돌려준다.
    *
-   * **틀리면 한 번 더 도전할 기회를 준다.** 이때 두 가지를 지킨다.
-   *  1. 첫 오답에서는 **정답을 공개하지 않는다.** 공개하면 재도전이 의미가 없다.
-   *  2. 다시 도전은 **아래 버튼을 눌러야** 열린다. 보기를 계속 눌러 정답을 찾는
-   *     것과 구분되어야 "한 번 더"라는 기회로 느껴진다.
+   * 틀리면 **정답을 바로 보여 준다.** 답을 모른 채 넘어가면 배우는 게 없다.
+   * 그다음 "다시 도전" 을 고르면 **같은 유형의 새 문제**를 받는다 —
+   * 같은 문항을 다시 내면 방금 본 정답을 그대로 누르는 것이라 학습이 아니다.
    *
-   * 이미 고른 오답은 잠긴 채로 남는다 — 소거는 학습의 일부다.
+   * @param allowRetry 재도전 버튼을 띄울지. 재도전으로 나온 문항에는 false 를 준다(1회 제한)
    */
-  ask(quiz: GameQuiz, tag = '레벨업 문제! 맞히면 강화를 골라요'): Promise<QuizResult> {
+  ask(
+    quiz: GameQuiz,
+    tag = '레벨업 문제! 맞히면 강화를 골라요',
+    allowRetry = true,
+  ): Promise<QuizAnswer> {
     return new Promise((resolve) => {
       this.root.innerHTML = `
         <div class="panel quiz">
@@ -62,77 +73,47 @@ export class QuizOverlay {
       const retryRow = this.root.querySelector('.retry-row') as HTMLElement;
       const buttons = [...this.root.querySelectorAll<HTMLButtonElement>('.choice')];
 
-      /** 0 = 첫 시도, 1 = 재도전 중 */
-      let attempt = 0;
-      const wrongPicked = new Set<number>();
+      const finish = (answer: QuizAnswer, delay: number) => {
+        setTimeout(() => {
+          this.hide();
+          resolve(answer);
+        }, delay);
+      };
 
-      const reveal = (picked: number) => {
+      const onPick = (picked: number) => {
+        const ok = picked === quiz.answer;
         buttons.forEach((b, bi) => {
           b.disabled = true;
           if (bi === quiz.answer) b.classList.add('correct');
           else if (bi === picked) b.classList.add('wrong');
         });
-      };
 
-      const finish = (result: QuizResult, delay: number) => {
-        setTimeout(() => {
-          this.hide();
-          resolve(result);
-        }, delay);
-      };
+        if (ok) {
+          explain.innerHTML = '<b class="ok">정답! 강화를 골라요 🎉</b>';
+          finish('correct', 550);
+          return;
+        }
 
-      const openRetry = () => {
+        explain.innerHTML =
+          `<b class="bad">아쉬워요.</b> 정답은 <b>${quiz.choicesText[quiz.answer]}</b> 였어요.`;
+
+        if (!allowRetry) {
+          explain.innerHTML += ' <span class="sub">이 유형은 곧 다시 나와요!</span>';
+          finish('wrong', 1700);
+          return;
+        }
+
+        // 정답을 확인한 뒤, 같은 유형의 **새 문제**로 한 번 더 도전할 수 있다
+        explain.innerHTML += ' <span class="sub">비슷한 문제로 한 번 더 해볼까?</span>';
         retryRow.innerHTML = `
-          <button class="retrybtn">🔄 한 번 더 도전!</button>
-          <button class="givebtn">정답 보기</button>`;
-        (retryRow.querySelector('.retrybtn') as HTMLButtonElement).addEventListener('click', () => {
-          attempt = 1;
-          retryRow.innerHTML = '';
-          explain.innerHTML = '<b class="ok">다시 골라 보자! 남은 보기 중에 있어 🔎</b>';
-          // 이미 고른 오답만 잠긴 채로 두고 나머지를 다시 연다
-          buttons.forEach((b, bi) => {
-            if (wrongPicked.has(bi)) return;
-            b.disabled = false;
-            b.classList.remove('wrong', 'correct');
-          });
-        });
-        (retryRow.querySelector('.givebtn') as HTMLButtonElement).addEventListener('click', () => {
-          retryRow.innerHTML = '';
-          explain.innerHTML = `<b class="bad">정답은 <b>${quiz.choicesText[quiz.answer]}</b> 였어요.</b>`
-            + ' <span class="sub">이 유형은 곧 다시 나와요!</span>';
-          reveal(-1);
-          finish('wrong', 1500);
-        });
-      };
-
-      const onPick = (i: number) => {
-        if (i === quiz.answer) {
-          reveal(i);
-          explain.innerHTML =
-            attempt === 0
-              ? '<b class="ok">정답! 강화를 골라요 🎉</b>'
-              : '<b class="ok">두 번째에 맞혔어요! 잘했어요 👏</b> <span class="sub">점수는 조금만 올라가요</span>';
-          finish(attempt === 0 ? 'correct' : 'retryCorrect', attempt === 0 ? 550 : 1100);
-          return;
-        }
-
-        wrongPicked.add(i);
-        if (attempt === 0) {
-          // **정답을 공개하지 않는다.** 고른 것만 잠그고 재도전 버튼을 연다
-          buttons.forEach((b, bi) => {
-            b.disabled = true;
-            if (bi === i) b.classList.add('wrong');
-          });
-          explain.innerHTML = '<b class="bad">아쉬워요.</b> <span class="sub">한 번 더 도전할 수 있어요!</span>';
-          openRetry();
-          return;
-        }
-
-        // 재도전에서도 틀렸다 — 이제 정답을 보여 준다
-        reveal(i);
-        explain.innerHTML = `<b class="bad">아쉬워요.</b> 정답은 <b>${quiz.choicesText[quiz.answer]}</b> 였어요.`
-          + ' <span class="sub">이번엔 강화를 못 받지만 곧 다시 나와요!</span>';
-        finish('wrong', 1700);
+          <button class="retrybtn">🔄 새 문제로 다시 도전!</button>
+          <button class="givebtn">넘어가기</button>`;
+        (retryRow.querySelector('.retrybtn') as HTMLButtonElement).addEventListener('click', () =>
+          finish('retry', 0),
+        );
+        (retryRow.querySelector('.givebtn') as HTMLButtonElement).addEventListener('click', () =>
+          finish('wrong', 0),
+        );
       };
 
       buttons.forEach((b) => b.addEventListener('click', () => onPick(Number(b.dataset.i))));
