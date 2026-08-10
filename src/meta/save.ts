@@ -82,8 +82,16 @@ export function clearRun() {
  * 점수 = 생존 시간(초) × 10 + 처치 수 + 레벨 × 50 + 정답률 보너스.
  * 생존을 가장 크게 치되, 문제를 맞히는 쪽도 확실히 이득이 되게 한다.
  */
-export function computeScore(time: number, kills: number, level: number, accuracy: number | null) {
-  return Math.round(time * 10 + kills + level * 50 + (accuracy ?? 0) * 500);
+/**
+ * 점수.
+ *
+ * 마지막 인자는 **정답률이 아니라 "점수용 인정치"** 다.
+ * 재도전으로 맞힌 문제는 정답률에서는 오답으로 세지만 점수에서는 절반을 인정한다.
+ * 그래서 표시용 정답률(`selector.accuracy`)과 점수용 값(`selector.creditRate`)이
+ * 다르며, 여기에는 후자를 넘겨야 한다.
+ */
+export function computeScore(time: number, kills: number, level: number, creditRate: number | null) {
+  return Math.round(time * 10 + kills + level * 50 + (creditRate ?? 0) * 500);
 }
 
 /** 별점 — 생존 시간 기준. 클리어하면 3개 */

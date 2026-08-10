@@ -271,9 +271,12 @@ async function runLevelUpFlow() {
       const quiz = lv.withQuiz ? selector.next() : null;
       let ok = true;
       if (quiz) {
-        ok = await quizOverlay.ask(quiz);
-        selector.grade_(quiz, ok);
-        sound.play(ok ? 'correct' : 'wrong');
+        const r = await quizOverlay.ask(quiz);
+        selector.grade_(quiz, r);
+        sound.play(r === 'wrong' ? 'wrong' : 'correct');
+        // 재도전으로 맞혔어도 강화는 받는다 — 그게 "한 번 더"의 의미다.
+        // 대신 정답률에서는 오답으로 세고 점수는 절반만 인정한다
+        ok = r !== 'wrong';
       }
       if (!ok) continue;
 
@@ -295,10 +298,10 @@ async function runBonusFlow() {
   await enqueue(async () => {
     const quiz = selector.next();
     if (!quiz) return;
-    const ok = await quizOverlay.ask(quiz, '🎁 미믹 보너스 문제! 맞히면 특별 아이템');
-    selector.grade_(quiz, ok);
-    sound.play(ok ? 'correct' : 'wrong');
-    if (!ok) return;
+    const r = await quizOverlay.ask(quiz, '🎁 미믹 보너스 문제! 맞히면 특별 아이템');
+    selector.grade_(quiz, r);
+    sound.play(r === 'wrong' ? 'wrong' : 'correct');
+    if (r === 'wrong') return;
     const kind = Math.random() < 0.5 ? 'magnet' : 'bomb';
     const a = Math.random() * Math.PI * 2;
     world.dropPickup(kind, world.player.x + Math.cos(a) * 140, world.player.y + Math.sin(a) * 140);
@@ -313,10 +316,10 @@ async function runTrialFlow() {
     for (let i = 0; i < B.transcend.trialQuestions; i++) {
       const quiz = selector.next();
       if (!quiz) break;
-      const ok = await quizOverlay.ask(quiz, `🔥 초월 수련 ${i + 1}/${B.transcend.trialQuestions}`);
-      selector.grade_(quiz, ok);
-      sound.play(ok ? 'correct' : 'wrong');
-      if (ok) trialCorrect++;
+      const r = await quizOverlay.ask(quiz, `🔥 초월 수련 ${i + 1}/${B.transcend.trialQuestions}`);
+      selector.grade_(quiz, r);
+      sound.play(r === 'wrong' ? 'wrong' : 'correct');
+      if (r !== 'wrong') trialCorrect++;
     }
     world.addTranscendBonus(trialCorrect);
     banner = { text: `🔥 초월 수련 ${trialCorrect}/${B.transcend.trialQuestions} 성공`, until: world.time + 2.4 };
@@ -329,10 +332,10 @@ async function runShieldFlow() {
     for (let guard = 0; guard < 12; guard++) {
       const quiz = selector.next();
       if (!quiz) break;
-      const ok = await quizOverlay.ask(quiz, '🛡 방어막을 깨라!');
-      selector.grade_(quiz, ok);
-      sound.play(ok ? 'correct' : 'wrong');
-      if (ok) break;
+      const r = await quizOverlay.ask(quiz, '🛡 방어막을 깨라!');
+      selector.grade_(quiz, r);
+      sound.play(r === 'wrong' ? 'wrong' : 'correct');
+      if (r !== 'wrong') break;
     }
     world.breakShield();
     banner = { text: '💥 방어막이 깨졌다!', until: world.time + 1.6 };
@@ -470,7 +473,8 @@ async function showResult(reason: 'dead' | 'cleared') {
   clearRun();
 
   const cleared = reason === 'cleared';
-  const score = computeScore(world.time, world.kills, world.player.level, selector.accuracy);
+  // 점수는 **인정치**로 계산한다 — 재도전으로 맞힌 문제는 절반만 반영된다
+  const score = computeScore(world.time, world.kills, world.player.level, selector.creditRate);
   const newBest = saveBest(grade, score);
 
   // 랭킹 제출은 **실패해도 게임 흐름을 막지 않는다**. 별명이 없으면 아예 보내지 않는다.
@@ -484,6 +488,7 @@ async function showResult(reason: 'dead' | 'cleared') {
       kills: world.kills,
       level: world.player.level,
       accuracy: selector.accuracy,
+      creditRate: selector.creditRate,
       cleared,
     });
     rankLine = res.ok ? `🏅 ${identity.classCode ? '우리 반' : '전체'} ${res.rank}위!` : res.reason;
@@ -495,6 +500,7 @@ async function showResult(reason: 'dead' | 'cleared') {
     kills: world.kills,
     level: world.player.level,
     accuracy: selector.accuracy,
+    retriedCorrect: selector.retriedCorrect,
     score,
     stars: starsFor(world.time, cleared),
     title: titleFor(selector.accuracy),

@@ -374,7 +374,10 @@ export class Screens {
     time: number;
     kills: number;
     level: number;
+    /** 첫 시도 정답률 — 재도전으로 맞힌 것은 오답으로 센다 */
     accuracy: number | null;
+    /** 재도전으로 맞힌 문항 수 */
+    retriedCorrect: number;
     score: number;
     stars: number;
     title: string;
@@ -397,6 +400,12 @@ export class Screens {
             <div><b>Lv.${info.level}</b><span>최종 레벨</span></div>
             <div><b>${info.accuracy === null ? '-' : Math.round(info.accuracy * 100) + '%'}</b><span>정답률</span></div>
           </div>
+          ${
+            info.retriedCorrect > 0
+              ? `<div class="retried">🔄 다시 도전해서 맞힌 문제 <b>${info.retriedCorrect}개</b>
+                   <span class="sub">정답률에는 오답으로, 점수에는 절반만 반영돼요</span></div>`
+              : ''
+          }
           <div class="score">점수 <b>${info.score}</b></div>
           ${info.newBest ? '<div class="newbest">🎊 신기록 달성!</div>' : ''}
           ${info.rankLine ? `<div class="rankline">${escapeHtml(info.rankLine)}</div>` : ''}
