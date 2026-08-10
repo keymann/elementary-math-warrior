@@ -442,3 +442,33 @@ body.a11y-big-text .card .nm { font-size: 17px; }
 body.a11y-big-text .card .ds { font-size: 14px; }
 
 .screen .skinname { font-size: 12.5px; color: #9fd4a8; margin: -6px 0 12px; }
+
+/* ── 문제 재도전 (1회) ── */
+.quiz-overlay .retry-row { display: flex; gap: 8px; margin-top: 12px; }
+.quiz-overlay .retry-row:empty { display: none; }
+.quiz-overlay .retrybtn,
+.quiz-overlay .givebtn {
+  flex: 1; min-height: 52px; padding: 0 14px; border-radius: 12px;
+  font: inherit; font-weight: 800; font-size: 15px;
+  cursor: pointer; touch-action: manipulation; border: 0;
+}
+/* 재도전이 기본 선택지다 — 아이가 "한 번 더"를 먼저 보게 한다 */
+.quiz-overlay .retrybtn { background: #37b24d; color: #fff; flex: 2; }
+/* 정답을 확인할 시간을 주려면 버튼이 답 아래에 충분히 떨어져 있어야 한다 */
+.quiz-overlay .retry-row { margin-top: 14px; }
+.quiz-overlay .givebtn {
+  background: rgba(255,255,255,.08); color: #dfe9d8;
+  border: 1px solid rgba(255,255,255,.18); font-weight: 700; font-size: 13.5px;
+}
+.quiz-overlay .retrybtn:active, .quiz-overlay .givebtn:active { transform: scale(.98); }
+/* 오답·정답 표시는 넘어가기 전까지 남아 있어야 정답을 눈에 담을 수 있다 */
+.quiz-overlay .choice.wrong:disabled,
+.quiz-overlay .choice.correct:disabled { opacity: 1; }
+
+/* 결과 화면 — 재도전으로 맞힌 문항 안내 */
+.result-screen .retried {
+  margin: 10px 0 6px; padding: 10px 12px; border-radius: 12px;
+  background: rgba(255,217,138,.1); border: 1px solid rgba(255,217,138,.28);
+  font-size: 13px; color: #ffd98a;
+}
+.result-screen .retried .sub { display: block; margin-top: 3px; font-size: 11.5px; color: #cfe0c4; }

@@ -45,8 +45,13 @@ export async function submitScore(run: {
   surviveMs: number;
   kills: number;
   level: number;
-  /** 0~1 */
+  /** 0~1 — **첫 시도** 정답률. 표시·칭호용 */
   accuracy: number | null;
+  /**
+   * 0~1 — 점수용 인정치. 재도전으로 맞힌 문제를 절반만 인정한 값.
+   * 점수는 서버가 다시 계산하므로 정답률과 따로 보내야 한다.
+   */
+  creditRate: number | null;
   cleared: boolean;
 }): Promise<SubmitResult> {
   const res = await call('/api/scores', {
@@ -55,6 +60,7 @@ export async function submitScore(run: {
     body: JSON.stringify({
       ...run,
       accuracy: Math.round((run.accuracy ?? 0) * 100),
+      creditRate: Math.round((run.creditRate ?? run.accuracy ?? 0) * 100),
     }),
   });
   if (!res) return { ok: false, reason: '오프라인이라 기록을 못 보냈어요' };

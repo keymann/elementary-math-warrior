@@ -13,6 +13,7 @@ import type { Rng } from '../core/rng';
 import { makeQuizzes } from './adapter';
 import { EXTRA_GENERATORS, EXTRA_RATIO, extraIdsFor, type ExtraGenId } from './extra';
 import type { GameQuiz } from './types';
+import type { QuizResult } from '../ui/overlays';
 
 export type Grade = 3 | 4 | 5 | 6;
 
@@ -34,7 +35,17 @@ export class QuizSelector {
   private served = 0;
 
   total = 0;
+  /** **첫 시도**에 맞힌 수. 정답률·칭호는 이 값으로 낸다 */
   correct = 0;
+  /**
+   * 점수용 인정치. 첫 시도 정답 1점, 재도전 정답 0.5점, 오답 0점.
+   *
+   * 정답률과 따로 두는 이유 — 재도전으로 맞힌 문제를 정답률에서는 오답으로 세되
+   * 점수에서는 **깎인 만큼만** 인정해야 한다. 하나의 값으로는 둘을 다 만족할 수 없다.
+   */
+  credit = 0;
+  /** 재도전으로 맞힌 문항 수 (결과 화면 표시용) */
+  retriedCorrect = 0;
 
   constructor(
     private grade: Grade,
@@ -66,8 +77,14 @@ export class QuizSelector {
     this.itemIds = ids;
   }
 
+  /** 정답률 — **첫 시도 기준.** 재도전으로 맞힌 것은 오답으로 센다 */
   get accuracy(): number | null {
     return this.total ? this.correct / this.total : null;
+  }
+
+  /** 점수 산정용 비율 — 재도전 정답을 절반만 인정한 값 */
+  get creditRate(): number | null {
+    return this.total ? this.credit / this.total : null;
   }
 
   /** 보완 영역 문항을 중복 없이 뽑는다. 실패하면 null */
@@ -138,14 +155,42 @@ export class QuizSelector {
     return null;
   }
 
-  /** 채점 결과 기록. 틀리면 **같은 유형**을 재출제 큐에 넣는다(같은 문항이 아니라). */
-  grade_(quiz: GameQuiz, correct: boolean) {
-    this.total++;
-    if (correct) {
-      this.correct++;
-    } else {
-      this.retry.push({ source: quiz.itemId, readyAt: this.served + RETRY_GAP });
+  /**
+   * 재도전용 문항 — **같은 유형의 새 문제.**
+   *
+   * 방금 틀린 문항을 그대로 다시 내면 직전에 본 정답을 누르는 것이라 학습이 아니다.
+   * 같은 유형의 다른 문항을 내야 개념을 다시 묻는 것이 된다.
+   * 그 유형이 소진됐으면 일반 경로로 아무 문항이나 낸다 — 재도전 자체가 막히면 안 된다.
+   */
+  nextLike(quiz: GameQuiz): GameQuiz | null {
+    const same = quiz.itemId.startsWith('x-')
+      ? this.nextExtra(quiz.itemId as ExtraGenId)
+      : this.nextOperator(quiz.itemId);
+    if (same) {
+      this.served++;
+      return same;
     }
+    return this.next();
+  }
+
+  /**
+   * 채점 결과 기록.
+   *
+   * 첫 시도에 못 맞힌 유형은 **같은 유형의 새 문항**을 잠시 뒤 다시 낸다.
+   * 재도전으로 맞혔더라도 첫 시도에 틀린 것이므로 다시 물어본다 — 그게 학습이다.
+   */
+  grade_(quiz: GameQuiz, result: QuizResult) {
+    this.total++;
+    if (result === 'correct') {
+      this.correct++;
+      this.credit += 1;
+      return;
+    }
+    if (result === 'retryCorrect') {
+      this.credit += 0.5;
+      this.retriedCorrect++;
+    }
+    this.retry.push({ source: quiz.itemId, readyAt: this.served + RETRY_GAP });
   }
 
   /** 이번 판에 출제한 문항 수 (검증용) */
@@ -159,6 +204,8 @@ export class QuizSelector {
     this.served = 0;
     this.total = 0;
     this.correct = 0;
+    this.credit = 0;
+    this.retriedCorrect = 0;
     this.cursor = 0;
   }
 }
