@@ -300,3 +300,54 @@ export function drawTerrain(
   }
   ctx.restore();
 }
+
+/**
+ * 보스전 울타리.
+ *
+ * "여기서부터 못 나간다"가 **부딪히기 전에** 보여야 한다. 부딪히고 나서야 알면
+ * 조작이 고장 난 것처럼 느껴진다. 그래서 경계선만 긋지 않고
+ * 바깥쪽을 어둡게 덮어 무대 안팎을 한눈에 갈라 놓는다.
+ */
+export function drawArena(
+  ctx: CanvasRenderingContext2D,
+  sx: number,
+  sy: number,
+  radius: number,
+  time: number,
+  /** 플레이어가 벽에 얼마나 가까운지 0~1 — 가까울수록 밝게 경고 */
+  proximity: number,
+) {
+  ctx.save();
+
+  // 바깥 어둡게 — 무대 밖은 갈 수 없는 곳이라는 표시
+  ctx.beginPath();
+  ctx.rect(-9999, -9999, 19998, 19998);
+  ctx.arc(sx, sy, radius, 0, Math.PI * 2, true); // 반시계 → 구멍
+  ctx.fillStyle = 'rgba(0,0,0,0.42)';
+  ctx.fill();
+
+  // 경계 링
+  const glow = 0.45 + proximity * 0.5 + Math.sin(time * 3) * 0.06;
+  ctx.beginPath();
+  ctx.arc(sx, sy, radius, 0, Math.PI * 2);
+  ctx.strokeStyle = `rgba(255,170,90,${Math.min(1, glow)})`;
+  ctx.lineWidth = Math.max(2, radius * 0.012);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(sx, sy, radius * 0.985, 0, Math.PI * 2);
+  ctx.strokeStyle = `rgba(255,240,200,${Math.min(1, glow * 0.5)})`;
+  ctx.lineWidth = Math.max(1, radius * 0.005);
+  ctx.stroke();
+
+  // 울타리 기둥 — 원이 아니라 "세워 둔 것"으로 읽히게 한다
+  const posts = 30;
+  for (let i = 0; i < posts; i++) {
+    const a = (i / posts) * Math.PI * 2 + time * 0.08;
+    const px = sx + Math.cos(a) * radius;
+    const py = sy + Math.sin(a) * radius;
+    const h = radius * 0.045;
+    ctx.fillStyle = `rgba(255,190,110,${0.5 + proximity * 0.4})`;
+    ctx.fillRect(px - h * 0.22, py - h, h * 0.44, h * 2);
+  }
+  ctx.restore();
+}

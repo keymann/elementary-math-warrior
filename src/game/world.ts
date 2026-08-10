@@ -23,6 +23,7 @@ import { findEvolutions, type Evolution } from './evolution';
 import { Director, type TimelineEvent } from './director';
 import { BOSSES, HIDDEN_ACCURACY, makeBoss, type Boss, type BossKindId } from './boss';
 import { makePickupPool, type Pickup, type PickupKind } from './pickups';
+import { BOSS_ATTACKS, makeBossShotPool, type BossShot, type BossShotKind, type Shockwave } from './bossattacks';
 import { biomeAt, roundAt } from '../render/terrain';
 
 export type Enemy = {
@@ -46,7 +47,30 @@ export type Enemy = {
   lastHitAt: number;
 };
 
-export type Gem = { alive: boolean; x: number; y: number; vx: number; vy: number; xp: number };
+export type Gem = {
+  alive: boolean;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  xp: number;
+  /** 한 번 끌리기 시작했는가. true 가 되면 자석 범위를 벗어나도 끝까지 따라온다 */
+  homing: boolean;
+  /** 목표 속력 — 끌리는 동안 서서히 붙는다 */
+  speed: number;
+};
+
+/** 점 P 와 선분 AB 사이의 최단 거리 제곱 — 보석의 이동 궤적 판정에 쓴다 */
+function segDist2(ax: number, ay: number, bx: number, by: number, px: number, py: number) {
+  const vx = bx - ax;
+  const vy = by - ay;
+  const len2 = vx * vx + vy * vy;
+  let t = len2 > 0 ? ((px - ax) * vx + (py - ay) * vy) / len2 : 0;
+  t = t < 0 ? 0 : t > 1 ? 1 : t;
+  const cx = ax + vx * t - px;
+  const cy = ay + vy * t - py;
+  return cx * cx + cy * cy;
+}
 
 export type Player = {
   x: number;
@@ -99,6 +123,16 @@ export class World {
   readonly projectiles: Pool<Projectile>;
   readonly gems: Pool<Gem>;
   readonly pickups: Pool<Pickup>;
+  /** 보스가 쏘는 탄 — 플레이어 투사체와 완전히 분리한다 */
+  readonly bossShots: Pool<BossShot> = makeBossShotPool();
+  /** 보스 주변으로 퍼지는 광역 충격파 (한 번에 하나) */
+  readonly shockwave: Shockwave = {
+    active: false, x: 0, y: 0, r: 0, maxR: 0, speed: 0, damage: 0, hitPlayer: false, telegraph: 0,
+  };
+  /** 다음 원거리 공격·충격파까지 남은 시간 */
+  private shotCd = 0;
+  private shockCd = 0;
+  private patternIdx = 0;
   readonly grid = new SpatialGrid(B.world.cellSize);
   readonly player: Player;
   readonly boss: Boss = makeBoss();
@@ -115,6 +149,11 @@ export class World {
   pendingLevelUps = 0;
   /** 보스전 중에는 타이머만 멈춘다 (전투는 계속) */
   timeFrozen = false;
+  /**
+   * 보스전 울타리 — 보스가 나오면 무대가 닫힌다.
+   * 없으면 반대편으로 계속 달아나는 것이 최적해가 되어 보스전이 성립하지 않는다.
+   */
+  readonly arena = { active: false, x: 0, y: 0, radius: B.boss.arenaRadius };
   /** 보스전 경과 시간 — 교착 방지용 */
   private bossElapsed = 0;
   /**
@@ -168,7 +207,10 @@ export class World {
       256,
     );
     this.projectiles = makeProjectilePool();
-    this.gems = new Pool<Gem>(() => ({ alive: false, x: 0, y: 0, vx: 0, vy: 0, xp: 1 }), 256);
+    this.gems = new Pool<Gem>(
+      () => ({ alive: false, x: 0, y: 0, vx: 0, vy: 0, xp: 1, homing: false, speed: 0 }),
+      256,
+    );
     this.pickups = makePickupPool();
 
     this.weapons.set(starter, 1);
@@ -230,9 +272,12 @@ export class World {
     this.stepEnemies(dt);
     this.stepBoss(dt);
     this.checkBossStall(dt);
+    this.stepBossShots(dt);
+    this.stepShockwave(dt);
     this.stepGems(dt);
     this.stepPickups(dt);
 
+    this.bossShots.compact();
     this.projectiles.compact();
     this.enemies.compact();
     this.gems.compact();
@@ -282,6 +327,28 @@ export class World {
     p.vy += (axis.y * sp - p.vy) * k;
     p.x += p.vx * dt;
     p.y += p.vy * dt;
+
+    // 울타리 — 밖으로 나가려 하면 안쪽으로 되민다.
+    // 딱딱하게 자르면 벽에 붙어 비비게 되므로 바깥 방향 속도만 죽이고 밀어 넣는다
+    if (this.arena.active) {
+      const ax = p.x - this.arena.x;
+      const ay = p.y - this.arena.y;
+      const ad = Math.hypot(ax, ay);
+      const lim = this.arena.radius - B.player.radius;
+      if (ad > lim) {
+        const nx = ax / (ad || 1);
+        const ny = ay / (ad || 1);
+        p.x = this.arena.x + nx * lim;
+        p.y = this.arena.y + ny * lim;
+        const out = p.vx * nx + p.vy * ny; // 바깥으로 향하는 속도 성분
+        if (out > 0) {
+          p.vx -= nx * out;
+          p.vy -= ny * out;
+        }
+        p.vx -= nx * B.boss.arenaPush * dt;
+        p.vy -= ny * B.boss.arenaPush * dt;
+      }
+    }
 
     if (p.invuln > 0) p.invuln -= dt;
     if (p.hurtT > 0) p.hurtT = Math.max(0, p.hurtT - dt);
@@ -364,6 +431,28 @@ export class World {
     b.breathCd = def.breathEvery * 0.6; // 등장 직후 바로 뿜지는 않는다
     b.breathing = 0;
     b.breathAngle = 0;
+    const atk = BOSS_ATTACKS[id];
+    this.shotCd = atk.every * 0.75; // 등장하자마자 쏘지는 않는다
+    this.shockCd = atk.shockEvery;
+    this.patternIdx = 0;
+    this.bossShots.clear();
+    this.shockwave.active = false;
+
+    // 울타리를 세운다. 플레이어가 지금 선 자리를 중심으로 삼아
+    // 갑자기 벽 바깥에 서 있는 상황이 생기지 않게 한다
+    this.arena.active = true;
+    this.arena.x = this.player.x;
+    this.arena.y = this.player.y;
+    this.arena.radius = B.boss.arenaRadius;
+    // 보스도 무대 안에 세운다 — 링 밖이면 플레이어가 닿을 수 없다
+    const bd = Math.hypot(b.x - this.arena.x, b.y - this.arena.y);
+    const lim = this.arena.radius * 0.82;
+    if (bd > lim) {
+      b.x = this.arena.x + ((b.x - this.arena.x) / bd) * lim;
+      b.y = this.arena.y + ((b.y - this.arena.y) / bd) * lim;
+      b.px = b.x;
+      b.py = b.y;
+    }
 
     this.timeFrozen = true; // 보스전 동안 타이머 정지
     this.emit({ type: 'boss', id, name: def.name });
@@ -576,6 +665,9 @@ export class World {
     const b = this.boss;
     b.active = false;
     this.timeFrozen = false;
+    this.arena.active = false;
+    this.bossShots.clear();
+    this.shockwave.active = false;
     this.kills++;
     this.addXp(b.def.xp);
     this.shakeRequest += 0.6;
@@ -606,6 +698,8 @@ export class World {
     g.vx = 0;
     g.vy = 0;
     g.xp = kind.xp;
+    g.homing = false;
+    g.speed = 0;
 
     if (kind.id === 'mimic') this.emit({ type: 'bonus' });
     else if (kind.id === 'cat') this.dropPickup('fish', e.x, e.y);
@@ -725,7 +819,134 @@ export class World {
       }
     }
 
+    // 브레스 외 원거리 패턴
+    this.stepBossAttacks(dt, Math.atan2(dy, dx));
+
     if (p.invuln <= 0 && d < b.def.radius + B.player.radius) this.hurtPlayer(b.def.damage, b.x, b.y);
+  }
+
+  /* ── 보스 원거리 공격 ── */
+
+  private fireBossShot(kind: BossShotKind, angle: number) {
+    const b = this.boss;
+    const atk = BOSS_ATTACKS[b.def.id];
+    const skin = b.def.skin;
+    // 입 근처에서 나가야 드래곤이 뿜는 것으로 읽힌다
+    const ox = b.x + Math.cos(angle) * b.def.radius * 0.9;
+    const oy = b.y + Math.sin(angle) * b.def.radius * 0.9 - b.def.radius * 0.4;
+
+    const shoot = (a: number, speedScale = 1) => {
+      const sh = this.bossShots.spawn();
+      sh.kind = kind;
+      sh.x = ox;
+      sh.y = oy;
+      sh.px = sh.x;
+      sh.py = sh.y;
+      sh.vx = Math.cos(a) * atk.shotSpeed * speedScale;
+      sh.vy = Math.sin(a) * atk.shotSpeed * speedScale;
+      sh.radius = kind === 'nova' ? 12 : 16;
+      sh.damage = atk.shotDamage;
+      sh.life = 5;
+      sh.hot = skin.fire[0];
+      sh.cool = skin.fire[1];
+    };
+
+    if (kind === 'fireball') {
+      shoot(angle);
+    } else if (kind === 'spread') {
+      const n = atk.spreadCount;
+      const gap = 0.2;
+      for (let i = 0; i < n; i++) shoot(angle + (i - (n - 1) / 2) * gap);
+    } else {
+      // 방사 — 보스를 중심으로 고르게. 사이를 빠져나가야 한다
+      const n = atk.novaCount;
+      for (let i = 0; i < n; i++) shoot(angle + (i / n) * Math.PI * 2, 0.85);
+    }
+  }
+
+  private stepBossAttacks(dt: number, aimAngle: number) {
+    const b = this.boss;
+    const atk = BOSS_ATTACKS[b.def.id];
+
+    // 브레스를 뿜는 동안에는 다른 공격을 겹치지 않는다 — 피할 틈을 준다
+    if (b.breathing > 0) return;
+
+    this.shotCd -= dt;
+    if (this.shotCd <= 0) {
+      this.shotCd = atk.every;
+      const kind = atk.patterns[this.patternIdx % atk.patterns.length];
+      this.patternIdx++;
+      this.fireBossShot(kind, aimAngle);
+    }
+
+    if (!atk.shockwave) return;
+    this.shockCd -= dt;
+    if (this.shockCd <= 0 && !this.shockwave.active) {
+      this.shockCd = atk.shockEvery;
+      const w = this.shockwave;
+      w.active = true;
+      w.x = b.x;
+      w.y = b.y;
+      w.r = 0;
+      w.maxR = atk.shockRadius;
+      w.speed = atk.shockRadius / 0.55; // 약 0.55초에 걸쳐 퍼진다
+      w.damage = atk.shockDamage;
+      w.hitPlayer = false;
+      w.telegraph = 0;
+    }
+  }
+
+  private stepBossShots(dt: number) {
+    const p = this.player;
+    const hitR = B.player.radius;
+    this.bossShots.forEach((sh) => {
+      sh.px = sh.x;
+      sh.py = sh.y;
+      sh.x += sh.vx * dt;
+      sh.y += sh.vy * dt;
+      sh.life -= dt;
+      if (sh.life <= 0) {
+        sh.alive = false;
+        return;
+      }
+      // 울타리 밖으로 나간 탄은 정리한다
+      if (this.arena.active) {
+        const d = Math.hypot(sh.x - this.arena.x, sh.y - this.arena.y);
+        if (d > this.arena.radius + 60) {
+          sh.alive = false;
+          return;
+        }
+      }
+      if (p.invuln > 0) return;
+      const rr = sh.radius + hitR;
+      if ((p.x - sh.x) ** 2 + (p.y - sh.y) ** 2 <= rr * rr) {
+        sh.alive = false;
+        this.hurtPlayer(sh.damage, sh.x, sh.y);
+      }
+    });
+  }
+
+  private stepShockwave(dt: number) {
+    const w = this.shockwave;
+    if (!w.active) return;
+    // 먼저 바닥에 예고 원을 깔고, 그다음에 퍼진다.
+    // 예고 없이 즉발이면 "왜 맞았는지" 알 수 없다
+    if (w.telegraph < 1) {
+      w.telegraph = Math.min(1, w.telegraph + dt / 0.45);
+      return;
+    }
+    w.r += w.speed * dt;
+    if (w.r >= w.maxR) {
+      w.active = false;
+      return;
+    }
+    if (w.hitPlayer || this.player.invuln > 0) return;
+    const d = Math.hypot(this.player.x - w.x, this.player.y - w.y);
+    // 파동의 띠에 닿을 때만 맞는다 — 중심에 서 있으면 이미 지나간 것
+    if (Math.abs(d - w.r) < 34 + B.player.radius) {
+      w.hitPlayer = true;
+      this.hurtPlayer(w.damage, w.x, w.y);
+    }
   }
 
   /**
@@ -745,6 +966,9 @@ export class World {
 
     this.boss.active = false;
     this.timeFrozen = false;
+    this.arena.active = false;
+    this.bossShots.clear();
+    this.shockwave.active = false;
     this.bossElapsed = 0;
     this.emit({ type: 'bossflee', id: this.boss.def.id });
   }
@@ -773,36 +997,59 @@ export class World {
 
   /* ─────────────────────────── 보석 · 아이템 ─────────────────────────── */
 
+  /**
+   * 보석 흡수.
+   *
+   * 세 가지가 겹쳐 "따라오다 못 먹는" 보석이 자주 생겼다.
+   *  1. **자석 범위를 벗어나면 추적이 끊겼다.** 플레이어가 계속 이동하면 보석이
+   *     범위 밖으로 밀려나 관성만 남은 채 날아가 버렸다.
+   *  2. **가속만 더했다.** 이미 반대로 날고 있는 보석은 방향을 되돌리는 데 0.6초가
+   *     걸려 플레이어를 크게 돌아 지나쳤다.
+   *  3. **점으로만 판정했다.** 최고 속력이면 한 프레임에 15 단위를 건너뛰어
+   *     픽업 반경(23)을 스쳐 지나가는 경우가 생겼다.
+   *
+   * 원작처럼 **한 번 끌린 보석은 반드시 먹힌다**를 보장한다.
+   */
   private stepGems(dt: number) {
     const p = this.player;
     const magnet = B.player.magnetRadius * this.stats.magnet * this.biomeMod.gem;
     const pickR = B.player.radius + B.gem.radius;
 
     this.gems.forEach((g) => {
+      const x0 = g.x;
+      const y0 = g.y;
       const dx = p.x - g.x;
       const dy = p.y - g.y;
-      const d2 = dx * dx + dy * dy;
+      const d = Math.hypot(dx, dy) || 1;
 
-      if (d2 < magnet * magnet) {
-        const d = Math.sqrt(d2) || 1;
-        g.vx += (dx / d) * B.gem.pullAccel * dt;
-        g.vy += (dy / d) * B.gem.pullAccel * dt;
-        const sp = Math.hypot(g.vx, g.vy);
-        if (sp > B.gem.maxSpeed) {
-          g.vx = (g.vx / sp) * B.gem.maxSpeed;
-          g.vy = (g.vy / sp) * B.gem.maxSpeed;
-        }
+      // 한 번 범위에 들어오면 계속 따라온다 — 범위를 벗어나도 풀리지 않는다
+      if (!g.homing && d < magnet) g.homing = true;
+
+      if (g.homing) {
+        g.speed = Math.min(B.gem.maxSpeed, g.speed + B.gem.pullAccel * dt);
+        // 가속이 아니라 **속도 자체를 플레이어 방향으로 돌린다**. 지나치지 않는다
+        const k = 1 - Math.exp(-B.gem.turnRate * dt);
+        g.vx += ((dx / d) * g.speed - g.vx) * k;
+        g.vy += ((dy / d) * g.speed - g.vy) * k;
       }
 
       g.x += g.vx * dt;
       g.y += g.vy * dt;
 
-      if (d2 < pickR * pickR) {
+      // 이동 궤적 전체로 판정한다 — 빠른 보석이 프레임 사이로 빠져나가지 못한다
+      if (segDist2(x0, y0, g.x, g.y, p.x, p.y) <= pickR * pickR) {
         g.alive = false;
         this.addXp(g.xp);
         return;
       }
-      if (Math.abs(dx) > B.gem.despawnDistance || Math.abs(dy) > B.gem.despawnDistance) g.alive = false;
+
+      // 따라오는 중인 보석은 정리하지 않는다. 먹으러 가던 것이 사라지면 억울하다
+      if (
+        !g.homing &&
+        (Math.abs(p.x - g.x) > B.gem.despawnDistance || Math.abs(p.y - g.y) > B.gem.despawnDistance)
+      ) {
+        g.alive = false;
+      }
     });
   }
 
@@ -872,10 +1119,12 @@ export class World {
   takeLevelUp(): { withQuiz: boolean } | null {
     if (this.pendingLevelUps <= 0) return null;
     this.pendingLevelUps--;
+    const before = this.levelUpsTotal;
     this.levelUpsTotal++;
-    const every = Math.max(1, B.level.quizEveryLevels);
-    // 1·3·5… 번째에 출제한다. 첫 레벨업은 반드시 포함돼야 규칙을 배운다
-    return { withQuiz: this.levelUpsTotal % every === 1 % every };
+    // 누적 기대 문항 수가 정수를 넘어설 때만 출제한다 — 비율을 결정론적으로 배분한다.
+    // ceil 기준이라 첫 레벨업(1 × 0.8 → 1)은 반드시 포함된다
+    const r = Math.max(0, Math.min(1, B.level.quizPerLevelUp));
+    return { withQuiz: Math.ceil(this.levelUpsTotal * r) > Math.ceil(before * r) };
   }
 
   /** 테스트용 — 특정 시각으로 건너뛴다. 지나친 타임라인 큐는 발동하지 않는다. */
@@ -959,6 +1208,9 @@ export class World {
     this.director.reset();
     this.boss.active = false;
     this.timeFrozen = false;
+    this.arena.active = false;
+    this.bossShots.clear();
+    this.shockwave.active = false;
     this.bossElapsed = 0;
 
     const p = this.player;

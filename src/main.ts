@@ -15,10 +15,10 @@ import { Input } from './core/input';
 import { makeRng } from './core/rng';
 import { Viewport } from './render/viewport';
 import { drawJoystick, circle, ring } from './render/draw';
-import { drawBoss, drawCreature, drawHero, type ActorState, type CreatureId } from './render/actors';
-import { drawTerrain, BIOMES, biomeAt, roundAt } from './render/terrain';
+import { drawBoss, drawCreature, drawHero, heroSkinCount, type ActorState, type CreatureId } from './render/actors';
+import { drawTerrain, drawArena, BIOMES, biomeAt, roundAt } from './render/terrain';
 import { DecalField } from './render/decals';
-import { drawGem, drawPickup, drawProjectile } from './render/items';
+import { drawGem, drawPickup, drawProjectile, drawBossShot, drawShockwave } from './render/items';
 import { World, HURT_TIME, type RunEvent } from './game/world';
 import { BALANCE as B } from './game/balance';
 import { ENEMY_KINDS } from './game/enemies';
@@ -80,7 +80,17 @@ let lowFpsFor = 0;
 let banner = { text: '', until: 0 };
 let trialCorrect = 0;
 /** 주인공 애니메이션 상태 — 이동 거리로 걷기 위상을 돌린다 */
-const hero: ActorState = { walk: 0, facing: 1, hurt: 0, hurtT: 0, hurtDx: 1, levelUp: 0, colorSafe: false };
+/**
+ * 이번 판의 주인공 스킨.
+ *
+ * **홈 화면에 들어올 때** 뽑는다. 시작 화면의 무기 카드에 이미 그 모습이 그려지므로,
+ * 판이 시작된 뒤에 정하면 고를 때 본 캐릭터와 실제 캐릭터가 달라진다.
+ * 결과 화면의 "다시하기"는 홈을 거치지 않으므로 같은 스킨으로 이어진다.
+ */
+let heroSkin = Math.floor(Math.random() * heroSkinCount);
+const hero: ActorState = { walk: 0, facing: 1, hurt: 0, hurtT: 0, hurtDx: 1, levelUp: 0, colorSafe: false, skin: heroSkin };
+/** 각성 연출 잔여 시간(초) — 화면 전체 섬광·방사광을 그린다 */
+let awakenFx = 0;
 /** 지나간 자리가 부서지는 자국 */
 const decals = new DecalField();
 const decalRnd = makeRng(0xd3ca1);
@@ -157,8 +167,11 @@ world.on((e: RunEvent) => {
       void runLevelUpFlow();
       break;
     case 'awaken':
-      banner = { text: `✨ ${e.evolution.result}`, until: world.time + 1.8 };
+      banner = { text: `✨ ${e.evolution.result}`, until: world.time + 2.6 };
       sound.play('awaken');
+      // 각성은 한 판에 한두 번뿐인 정점이다. 배너만 띄우면 그냥 지나간다
+      awakenFx = 1;
+      world.shakeRequest += 1.1;
       break;
     case 'boss':
       bossName.textContent = e.name;
@@ -306,6 +319,9 @@ async function runShieldFlow() {
 /* ─────────────────────────── 화면 전환 ─────────────────────────── */
 
 async function goHome() {
+  // 새 판마다 모습이 달라진다. 다시하기는 이 경로를 타지 않아 스킨이 유지된다
+  heroSkin = Math.floor(Math.random() * heroSkinCount);
+  hero.skin = heroSkin;
   mode = 'home';
   loop.setPaused(true);
   sound.stopBgm();
@@ -317,6 +333,7 @@ async function goHome() {
     best: loadBest()[grade],
     canResume: !!saved,
     identity,
+    skin: heroSkin,
   });
   if (r.action === 'resume' && saved) {
     resumeRun(saved);
@@ -546,6 +563,13 @@ function render(alpha: number, frameDt = 1 / 60) {
     };
   }
 
+  // 보스전 울타리 — 지형·자국 위, 액터 아래
+  if (world.arena.active) {
+    const a = world.arena;
+    const pd = Math.hypot(p.x - a.x, p.y - a.y) / a.radius;
+    drawArena(ctx, vp.toScreenX(a.x), vp.toScreenY(a.y), a.radius * vp.scale, world.time, Math.max(0, Math.min(1, (pd - 0.7) / 0.3)));
+  }
+
   const cull = vp.viewRadiusWorld + 90;
   const S = vp.scale;
   const cs = getSettings().colorSafe;
@@ -590,6 +614,18 @@ function render(alpha: number, frameDt = 1 / 60) {
   world.pickups.forEach((it) => {
     if (!visible(it.x, it.y)) return;
     drawPickup(ctx, it.kind, vp.toScreenX(it.x), vp.toScreenY(it.y), 16 * S, it.age);
+  });
+
+  // 충격파는 바닥 효과라 액터보다 아래에 깐다
+  if (world.shockwave.active) {
+    const w = world.shockwave;
+    drawShockwave(ctx, vp.toScreenX(w.x), vp.toScreenY(w.y), w.r * S, w.maxR * S, w.telegraph,
+      world.boss.active ? world.boss.def.skin.fire[0] : '#ff8a3d');
+  }
+
+  world.bossShots.forEach((sh) => {
+    if (!visible(sh.x, sh.y)) return;
+    drawBossShot(ctx, vp.toScreenX(sh.x), vp.toScreenY(sh.y), sh.radius * S, sh.vx, sh.vy, sh.hot, sh.cool);
   });
 
   if (world.boss.active) {
@@ -637,9 +673,15 @@ function render(alpha: number, frameDt = 1 / 60) {
   const sx = vp.toScreenX(pxPos);
   const sy = vp.toScreenY(pyPos);
 
-  // 걷기 위상은 실제 이동 거리에 비례시킨다 — 제자리에 서면 다리도 멈춘다
+  /**
+   * 걷기 위상은 실제 이동 거리에 비례시킨다 — 제자리에 서면 다리도 멈춘다.
+   *
+   * 46 이었을 때 한 걸음 주기가 46 월드 단위여서, 기본 속도 210 에서 **초당 4.5 걸음**이
+   * 나왔다. 사람 걸음(초당 약 1.8보 = 0.9주기)의 다섯 배라 다리가 파르르 떠는 것처럼
+   * 보이고 몰입이 깨졌다. 155 로 늘려 초당 약 1.35 주기 — 뛰는 사람에 가깝다.
+   */
   const moved = Math.hypot(p.x - p.px, p.y - p.py);
-  hero.walk = (hero.walk + moved / 46) % 1;
+  hero.walk = (hero.walk + moved / 155) % 1;
   if (Math.abs(p.x - p.px) > 0.01) hero.facing = p.x > p.px ? 1 : -1;
   hero.hurt = Math.max(0, p.invuln - (B.player.invulnAfterHit - 0.25));
   hero.hurtT = Math.min(1, p.hurtT / B.player.hurtMotion);
@@ -647,6 +689,62 @@ function render(alpha: number, frameDt = 1 / 60) {
   if (p.hurtT > 0 && (p.hurtDx || p.hurtDy)) hero.hurtDx = p.hurtDx;
   hero.levelUp = Math.max(0, hero.levelUp - 1 / 45);
   drawHero(ctx, sx, sy, B.player.radius * 3.2 * S, hero);
+
+  /**
+   * 각성 연출 — 화면 전체.
+   *
+   * 오버레이 텍스트만으로는 "무기가 하나 바뀌었나" 정도로 지나간다.
+   * 각성은 한 판에 한두 번뿐인 정점이므로 **화면 자체가 반응**해야 한다.
+   * 오버레이가 떠 있는 동안에도 렌더는 계속 돌아가므로 실제 프레임 시간으로 진행시킨다.
+   */
+  if (awakenFx > 0) {
+    awakenFx = Math.max(0, awakenFx - frameDt / 1.1);
+    const t = 1 - awakenFx; // 0 → 1
+    ctx.save();
+
+    // 방사광 — 주인공에서 뻗어 나간다
+    ctx.translate(sx, sy);
+    ctx.rotate(t * 0.7);
+    const rays = 14;
+    const reach = Math.max(vp.width, vp.height) * (0.35 + t * 0.9);
+    ctx.globalAlpha = Math.max(0, (1 - t) * 0.5);
+    ctx.fillStyle = '#ffe9a8';
+    for (let i = 0; i < rays; i++) {
+      const a = (i / rays) * Math.PI * 2;
+      const w = 0.05 + Math.sin(i * 2.7) * 0.02;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(Math.cos(a - w) * reach, Math.sin(a - w) * reach);
+      ctx.lineTo(Math.cos(a + w) * reach, Math.sin(a + w) * reach);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // 퍼지는 링 두 겹
+    ctx.save();
+    for (const [delay, hue] of [[0, '#fff6cf'], [0.18, '#ffd54a']] as [number, string][]) {
+      const rt = Math.max(0, (t - delay) / (1 - delay));
+      if (rt <= 0 || rt >= 1) continue;
+      ctx.globalAlpha = (1 - rt) * 0.85;
+      ctx.strokeStyle = hue;
+      ctx.lineWidth = Math.max(3, 16 * (1 - rt) * S);
+      ctx.beginPath();
+      ctx.arc(sx, sy, rt * Math.max(vp.width, vp.height) * 0.62, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // 첫 순간의 흰 섬광 — 짧고 강하게
+    const flash = Math.max(0, 1 - t * 4);
+    if (flash > 0) {
+      ctx.save();
+      ctx.globalAlpha = flash * 0.72;
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, vp.width, vp.height);
+      ctx.restore();
+    }
+  }
 
   const j = input.joystick();
   if (j.active) drawJoystick(ctx, j.ox, j.oy, j.kx, j.ky, j.radius);

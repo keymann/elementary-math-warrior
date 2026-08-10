@@ -244,19 +244,42 @@ body {
 .card .hint { display: block; margin-top: 3px; font-size: 11.5px; color: #ffd98a; }
 
 /* ── 각성 연출 ── */
+/* 각성 — 한 판에 한두 번뿐인 정점이라 글자도 함께 커진다 */
 .awaken {
-  position: absolute; inset: 0; display: grid; place-content: center; gap: 6px;
+  position: absolute; inset: 0; display: grid; place-content: center; gap: 8px;
   text-align: center; pointer-events: none; z-index: 5;
-  animation: awakenFade 1.8s ease-out forwards;
+  animation: awakenFade 2.4s cubic-bezier(.16,.9,.3,1) forwards;
 }
-.awaken .line { font-size: 16px; color: #ffd98a; letter-spacing: 2px; }
-.awaken .name { font-size: 30px; font-weight: 900; text-shadow: 0 0 18px rgba(255, 217, 138, .8); }
-.awaken .from { font-size: 13px; color: #cfe0c4; }
+.awaken .line {
+  font-size: 18px; color: #ffd98a; letter-spacing: 8px; font-weight: 800;
+  animation: awakenLine 2.4s ease-out forwards;
+}
+.awaken .name {
+  font-size: clamp(30px, 9vw, 54px); font-weight: 900; color: #fff8e0;
+  text-shadow: 0 0 12px rgba(255,217,138,.95), 0 0 38px rgba(255,180,60,.7), 0 4px 0 rgba(0,0,0,.35);
+  animation: awakenName 2.4s cubic-bezier(.2,1.5,.4,1) forwards;
+}
+.awaken .from { font-size: 13.5px; color: #cfe0c4; opacity: .9; }
 @keyframes awakenFade {
-  0% { opacity: 0; transform: scale(.9); }
-  15% { opacity: 1; transform: scale(1); }
-  75% { opacity: 1; }
+  0%   { opacity: 0; }
+  8%   { opacity: 1; }
+  78%  { opacity: 1; }
   100% { opacity: 0; }
+}
+@keyframes awakenName {
+  0%   { transform: scale(.4) rotate(-6deg); filter: blur(8px); }
+  22%  { transform: scale(1.18) rotate(1.5deg); filter: blur(0); }
+  34%  { transform: scale(1) rotate(0deg); }
+  100% { transform: scale(1.04); }
+}
+@keyframes awakenLine {
+  0%   { opacity: 0; letter-spacing: 26px; }
+  25%  { opacity: 1; letter-spacing: 8px; }
+  100% { opacity: .85; }
+}
+/* 흔들림 끄기를 켠 학생에게는 튀는 동작을 죽인다 */
+@media (prefers-reduced-motion: reduce) {
+  .awaken .name, .awaken .line { animation: none; }
 }
 
 @media (max-width: 430px) {
@@ -417,3 +440,5 @@ body.a11y-big-text .quiz-overlay .q .expr { font-size: 26px; }
 body.a11y-big-text .quiz-overlay .choice { font-size: 24px; min-height: 66px; }
 body.a11y-big-text .card .nm { font-size: 17px; }
 body.a11y-big-text .card .ds { font-size: 14px; }
+
+.screen .skinname { font-size: 12.5px; color: #9fd4a8; margin: -6px 0 12px; }

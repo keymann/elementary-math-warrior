@@ -7,7 +7,7 @@
  *  - 게임 방법은 한 화면에 들어가는 분량으로 줄였다.
  */
 import { EVOLUTIONS } from '../game/evolution';
-import { heroPortraitUrl } from '../render/actors';
+import { heroPortraitUrl, HERO_SKINS } from '../render/actors';
 import { PASSIVE_BY_ID } from '../game/stats';
 import { STARTER_WEAPONS, WEAPON_BY_ID, type WeaponId } from '../game/weapons';
 import type { Grade } from '../quiz/selector';
@@ -79,6 +79,8 @@ export class Screens {
     best: number | undefined;
     canResume: boolean;
     identity: Identity;
+    /** 이번 판에 쓸 주인공 스킨 — 카드에 보이는 모습이 실제 캐릭터와 같아야 한다 */
+    skin: number;
   }): Promise<StartResult> {
     return new Promise((resolve) => {
       let grade = opts.grade;
@@ -88,6 +90,7 @@ export class Screens {
         <div class="screen start">
           <h1>수학 용사</h1>
           <p class="sub">문제를 풀어 강해져라! 10분 생존 대작전 🦔</p>
+          <p class="skinname">오늘의 모습: <b>${HERO_SKINS[opts.skin % HERO_SKINS.length].name}</b></p>
 
           <div class="section">
             <div class="label">📚 학년 고르기</div>
@@ -108,7 +111,7 @@ export class Screens {
                 const w = WEAPON_BY_ID.get(id)!;
                 const partner = EVOLUTIONS.find((e) => e.base === id)?.partner;
                 return `<button class="pick weapon ${id === starter ? 'on' : ''}" data-w="${id}">
-                  <span class="skin"><img src="${heroPortraitUrl()}" alt="" /><i>${w.emoji}</i></span>
+                  <span class="skin"><img src="${heroPortraitUrl(96, opts.skin)}" alt="" /><i>${w.emoji}</i></span>
                   <span class="info">
                     <b>${id} <em>${WEAPON_TAG[id] ?? ''}</em></b>
                     <span>${w.describe}</span>

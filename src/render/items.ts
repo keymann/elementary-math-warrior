@@ -257,3 +257,92 @@ export function drawPickup(ctx: Ctx, kind: 'fish' | 'magnet' | 'bomb', x: number
   }
   ctx.restore();
 }
+
+/**
+ * 보스 탄 — 플레이어 무기와 **한눈에 구분돼야** 한다.
+ * 우리 무기는 문구류(연필·각도기)라 각지고 밝다. 보스 탄은 둥근 불덩이에
+ * 꼬리를 달아, 화면이 복잡해도 "저건 맞으면 안 되는 것"으로 읽히게 한다.
+ */
+export function drawBossShot(
+  ctx: CanvasRenderingContext2D,
+  sx: number,
+  sy: number,
+  r: number,
+  vx: number,
+  vy: number,
+  hot: string,
+  cool: string,
+) {
+  const a = Math.atan2(vy, vx);
+  ctx.save();
+  ctx.translate(sx, sy);
+  ctx.rotate(a);
+
+  // 꼬리
+  ctx.beginPath();
+  ctx.moveTo(-r * 3.2, 0);
+  ctx.lineTo(0, -r * 0.62);
+  ctx.lineTo(0, r * 0.62);
+  ctx.closePath();
+  ctx.fillStyle = hot;
+  ctx.globalAlpha = 0.45;
+  ctx.fill();
+  ctx.globalAlpha = 1;
+
+  // 겉불
+  ctx.beginPath();
+  ctx.arc(0, 0, r, 0, Math.PI * 2);
+  ctx.fillStyle = hot;
+  ctx.fill();
+  // 속불 — 중심이 더 밝아야 덩어리로 보인다
+  ctx.beginPath();
+  ctx.arc(r * 0.16, 0, r * 0.52, 0, Math.PI * 2);
+  ctx.fillStyle = cool;
+  ctx.fill();
+  ctx.restore();
+}
+
+/**
+ * 광역 충격파.
+ *
+ * 예고(telegraph) 구간에는 **바닥에 원만 깔고 피해를 주지 않는다.**
+ * 즉발이면 "왜 맞았는지" 알 수 없어 학습이 되지 않는다.
+ */
+export function drawShockwave(
+  ctx: CanvasRenderingContext2D,
+  sx: number,
+  sy: number,
+  r: number,
+  maxR: number,
+  telegraph: number,
+  hot: string,
+) {
+  ctx.save();
+  if (telegraph < 1) {
+    // 예고 — 최대 범위를 미리 보여 준다. 깜빡여서 곧 온다는 걸 알린다
+    const pulse = 0.25 + telegraph * 0.5;
+    ctx.beginPath();
+    ctx.arc(sx, sy, maxR, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(255,90,60,${0.1 + telegraph * 0.14})`;
+    ctx.fill();
+    ctx.strokeStyle = `rgba(255,150,90,${pulse})`;
+    ctx.lineWidth = Math.max(2, maxR * 0.014);
+    ctx.setLineDash([maxR * 0.09, maxR * 0.06]);
+    ctx.stroke();
+  } else {
+    const fade = 1 - r / maxR;
+    ctx.beginPath();
+    ctx.arc(sx, sy, r, 0, Math.PI * 2);
+    ctx.strokeStyle = hot;
+    ctx.globalAlpha = Math.max(0, fade);
+    ctx.lineWidth = Math.max(3, maxR * 0.05);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(sx, sy, r * 0.94, 0, Math.PI * 2);
+    ctx.strokeStyle = '#fff2d0';
+    ctx.globalAlpha = Math.max(0, fade * 0.7);
+    ctx.lineWidth = Math.max(1, maxR * 0.016);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
