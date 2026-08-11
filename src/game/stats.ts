@@ -6,7 +6,7 @@
  * 분기가 생겨 손댈 수 없게 된다.
  */
 
-export type PassiveId = '집중력' | '암산력' | '계산력' | '자신감' | '문제해결력';
+export type PassiveId = '집중력' | '암산력' | '계산력' | '자신감' | '문제해결력' | '창의력';
 
 export type PassiveDef = {
   id: PassiveId;
@@ -34,10 +34,20 @@ export type Stats = {
   maxHp: number;
   /** 보석 흡수 범위 배수 */
   magnet: number;
+  /**
+   * 투사체 **추가 개수**(배수가 아니라 덧셈).
+   *
+   * 배수로 두면 개수가 많은 무기(각도기 5발)에서 한 번에 두 배가 되어 감당이 안 되고,
+   * 개수가 1인 무기에서는 올림 때문에 효과가 안 보인다. 덧셈이 두 쪽 모두 예측 가능하다.
+   */
+  extraShots: number;
 };
 
 export function baseStats(): Stats {
-  return { power: 1, rate: 1, crit: 0.05, critMul: 1.8, area: 1, moveSpeed: 1, maxHp: 1, magnet: 1 };
+  return {
+    power: 1, rate: 1, crit: 0.05, critMul: 1.8, area: 1,
+    moveSpeed: 1, maxHp: 1, magnet: 1, extraShots: 0,
+  };
 }
 
 /** 파일럿 범위 패시브 5종 (작업계획 2.5.6) */
@@ -85,6 +95,26 @@ export const PASSIVES: PassiveDef[] = [
     maxLevel: 5,
     apply: (s, lv) => {
       s.area *= 1 + 0.12 * lv;
+    },
+  },
+  {
+    /**
+     * 각도기의 각성 짝꿍.
+     *
+     * 파일럿 무기 6종 중 각도기만 각성 짝꿍이 없어, **각도기로 시작한 학생은
+     * 그 무기로 각성을 볼 수 없었다.** 각도기는 시작 무기 4종에 포함돼 있어
+     * 네 명 중 한 명이 핵심 보상 경로에서 빠지는 셈이었다.
+     * 부채꼴 무기에는 발수 증가가 가장 자연스러운 짝이다.
+     *
+     * 레벨당 +1 발은 각도기(기본 5발)에는 완만하지만 연필 같은 단발 무기에는
+     * 배로 늘어나는 강한 효과라, 최대 레벨을 다른 패시브보다 낮게 잡는다.
+     */
+    id: '창의력',
+    emoji: '🎨',
+    describe: '투사체 +1발',
+    maxLevel: 3,
+    apply: (s, lv) => {
+      s.extraShots += lv;
     },
   },
 ];

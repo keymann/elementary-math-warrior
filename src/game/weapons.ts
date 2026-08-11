@@ -17,7 +17,8 @@ export type EvolvedWeaponId =
   | '레이저샤프'
   | '슈퍼계산기'
   | '회오리컴퍼스'
-  | '블랙홀지우개';
+  | '블랙홀지우개'
+  | '전방위각도기';
 export type WeaponId = BaseWeaponId | EvolvedWeaponId;
 
 export type WeaponSpec = {
@@ -67,6 +68,16 @@ const base = (o: Partial<WeaponSpec>): WeaponSpec => ({
   ...o,
 });
 
+/**
+ * 이번 발사의 실제 발수.
+ *
+ * `창의력` 패시브의 추가 발수를 여기 한 곳에서만 더한다. 무기마다 직접
+ * `stats.extraShots` 를 읽으면 새 무기를 만들 때마다 빠뜨린다.
+ */
+function shotsOf(ctx: FireContext, s: WeaponSpec) {
+  return Math.max(1, s.count + ctx.stats.extraShots);
+}
+
 /** 적이 없을 때의 기본 조준 방향 — 가만히 있어도 무기가 놀지 않게 한다. */
 let idleAim = 0;
 function aimOf(ctx: FireContext) {
@@ -91,10 +102,11 @@ export const WEAPONS: WeaponDef[] = [
         life: 1.6,
       }),
     fire: (ctx, s) => {
+      const n = shotsOf(ctx, s);
       const a = aimOf(ctx);
-      for (let i = 0; i < s.count; i++) {
+      for (let i = 0; i < n; i++) {
         // 여러 발일 때 살짝 벌려 쏜다 (완전히 겹치면 한 발처럼 보인다)
-        const off = (i - (s.count - 1) / 2) * 0.12;
+        const off = (i - (n - 1) / 2) * 0.12;
         ctx.spawn({
           kind: 'straight',
           vx: Math.cos(a + off) * s.speed,
@@ -153,10 +165,11 @@ export const WEAPONS: WeaponDef[] = [
         life: 2.2,
       }),
     fire: (ctx, s) => {
-      for (let i = 0; i < s.count; i++) {
+      const n = shotsOf(ctx, s);
+      for (let i = 0; i < n; i++) {
         ctx.spawn({
           kind: 'orbit',
-          angle: (Math.PI * 2 * i) / s.count,
+          angle: (Math.PI * 2 * i) / n,
           orbitRadius: 78 * ctx.stats.area,
           orbitSpeed: s.speed,
           damage: s.damage,
@@ -184,10 +197,11 @@ export const WEAPONS: WeaponDef[] = [
         life: 0.5,
       }),
     fire: (ctx, s) => {
+      const n = shotsOf(ctx, s);
       const a = aimOf(ctx);
       const spread = 1.15 * ctx.stats.area; // 범위 스탯이 각도를 넓힌다
-      for (let i = 0; i < s.count; i++) {
-        const t = s.count === 1 ? 0 : i / (s.count - 1) - 0.5;
+      for (let i = 0; i < n; i++) {
+        const t = n === 1 ? 0 : i / (n - 1) - 0.5;
         const ang = a + t * spread;
         ctx.spawn({
           kind: 'cone',
@@ -274,9 +288,10 @@ export const EVOLVED_WEAPONS: WeaponDef[] = [
     maxLevel: 1,
     spec: () => base({ cooldown: 0.34, damage: 46, count: 4, speed: 640, radius: 9, pierce: 1, life: 1.7 }),
     fire: (ctx, s) => {
+      const n = shotsOf(ctx, s);
       const a = aimOf(ctx);
-      for (let i = 0; i < s.count; i++) {
-        const off = (i - (s.count - 1) / 2) * 0.14;
+      for (let i = 0; i < n; i++) {
+        const off = (i - (n - 1) / 2) * 0.14;
         ctx.spawn({
           kind: 'straight',
           vx: Math.cos(a + off) * s.speed,
@@ -337,10 +352,11 @@ export const EVOLVED_WEAPONS: WeaponDef[] = [
     maxLevel: 1,
     spec: () => base({ cooldown: 2.2, damage: 28, count: 6, speed: 3.8, radius: 18, life: 2.2 }),
     fire: (ctx, s) => {
-      for (let i = 0; i < s.count; i++) {
+      const n = shotsOf(ctx, s);
+      for (let i = 0; i < n; i++) {
         ctx.spawn({
           kind: 'orbit',
-          angle: (Math.PI * 2 * i) / s.count,
+          angle: (Math.PI * 2 * i) / n,
           orbitRadius: 118 * ctx.stats.area,
           orbitSpeed: s.speed,
           damage: s.damage,
@@ -348,6 +364,38 @@ export const EVOLVED_WEAPONS: WeaponDef[] = [
           pierce: 999,
           life: s.life,
           rehit: 0.3,
+        });
+      }
+    },
+  },
+  {
+    /**
+     * 각도기 각성.
+     *
+     * 부채꼴이 **360° 전방위**로 열린다. 앞만 막던 무기가 뒤를 볼 필요가 없어지는
+     * 것이 이 각성의 체감 포인트다. 발수를 크게 주고 사거리를 줄여
+     * "둘러싼 적을 밀어내는" 무기로 성격을 잡았다.
+     */
+    id: '전방위각도기',
+    emoji: '📐',
+    evolved: true,
+    describe: '360° 전방위로 퍼지는 각도 조각',
+    maxLevel: 1,
+    spec: () => base({ cooldown: 0.72, damage: 20, count: 14, speed: 470, radius: 9, life: 0.62 }),
+    fire: (ctx, s) => {
+      const n = shotsOf(ctx, s);
+      // 매번 같은 각도로 나가면 사이가 영구히 비어 특정 방향이 안전지대가 된다.
+      // 발사마다 조금 돌려 빈틈이 한곳에 고정되지 않게 한다
+      const base0 = aimOf(ctx);
+      for (let i = 0; i < n; i++) {
+        const ang = base0 + (Math.PI * 2 * i) / n;
+        ctx.spawn({
+          kind: 'cone',
+          vx: Math.cos(ang) * s.speed,
+          vy: Math.sin(ang) * s.speed,
+          damage: s.damage,
+          radius: s.radius * ctx.stats.area,
+          life: s.life * ctx.stats.area,
         });
       }
     },
