@@ -171,10 +171,13 @@ const bossBar = document.createElement('div');
 bossBar.className = 'bossbar';
 bossBar.innerHTML =
   '<div class="name"></div><div class="track"><div class="fill"></div></div>' +
-  '<div class="shield">🛡 방어막 — 문제를 풀어야 깨진다!</div>';
+  '<div class="shield">🛡 방어막 — 문제를 풀어야 깨진다!</div>' +
+  '<div class="drainmsg"></div>';
 app.appendChild(bossBar);
 const bossName = bossBar.querySelector('.name') as HTMLElement;
 const bossFill = bossBar.querySelector('.fill') as HTMLElement;
+// 디버프 안내 — 배너가 사라진 뒤에도 보스전 내내 남는다
+const bossDrain = bossBar.querySelector('.drainmsg') as HTMLElement;
 
 /* ─────────────────────────── 이벤트 ─────────────────────────── */
 
@@ -193,14 +196,28 @@ world.on((e: RunEvent) => {
       awakenFx = 1;
       world.shakeRequest += 1.1;
       break;
-    case 'boss':
+    case 'boss': {
       bossName.textContent = e.name;
       bossBar.classList.add('show');
-      banner = { text: `⚔️ ${e.name} 등장! (타이머 정지)`, until: world.time + 2.4 };
       sound.play('bossAppear');
+      /**
+       * 디버프가 있으면 **등장 배너에서 알린다.**
+       * 이유를 모르고 체력이 줄면 버그로 보인다. 등장 배너는 조금 더 길게 띄우고,
+       * 배너가 사라진 뒤에도 확인할 수 있게 보스 체력바 아래에 계속 표시한다.
+       */
+      if (e.drainLabel) {
+        banner = { text: `⚔️ ${e.name} 등장! ☠️ ${e.drainLabel}`, until: world.time + 4.5 };
+        bossDrain.textContent = `☠️ ${e.drainLabel}`;
+        bossBar.classList.add('drain');
+      } else {
+        banner = { text: `⚔️ ${e.name} 등장! (타이머 정지)`, until: world.time + 2.4 };
+        bossDrain.textContent = '';
+        bossBar.classList.remove('drain');
+      }
       break;
+    }
     case 'bossdown':
-      bossBar.classList.remove('show');
+      bossBar.classList.remove('show', 'drain');
       banner = { text: '🎉 보스 격파!', until: world.time + 2 };
       sound.play('bossDown');
       break;
@@ -221,7 +238,7 @@ world.on((e: RunEvent) => {
       void runTrialFlow();
       break;
     case 'bossflee':
-      bossBar.classList.remove('show');
+      bossBar.classList.remove('show', 'drain');
       banner = { text: '보스가 물러났다!', until: world.time + 2 };
       break;
     case 'transcend':
@@ -339,7 +356,7 @@ async function runBonusFlow() {
   await enqueue(async () => {
     const r = await askOne('🎁 미믹 보너스 문제! 맞히면 특별 아이템');
     if (r === null || r === 'wrong') return;
-    const kind = Math.random() < 0.5 ? 'magnet' : 'bomb';
+    const kind = Math.random() < B.special.magnetChance ? 'magnet' : 'bomb';
     const a = Math.random() * Math.PI * 2;
     world.dropPickup(kind, world.player.x + Math.cos(a) * 140, world.player.y + Math.sin(a) * 140);
     banner = { text: `${PICKUP_EMOJI[kind]} 아이템 드랍! 주우러 가자`, until: world.time + 2 };

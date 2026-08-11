@@ -39,7 +39,26 @@ export type BossDef = {
   /** 화염 사거리 · 초당 피해 */
   breathRange: number;
   breathDps: number;
+  /**
+   * 보스전 지속 피해(디버프). 없으면 undefined.
+   *
+   * 최종전에서 "무한정 버티며 조금씩 깎기"를 막는다. 시간이 내 편이 아니게 되면
+   * 도망 대신 공격을 택하게 된다. **반드시 화면에 알린다** — 이유를 모르고
+   * 체력이 줄면 버그로 보인다.
+   */
+  drain?: { everySeconds: number; amount: number; label: string };
 };
+
+/**
+ * 보스 체력 계단.
+ *
+ * 첫 중간보스를 3배로 올리고, 이후 보스는 직전 보스의 1.5배로 잡는다.
+ * 곱셈으로 이어 두면 앞 단계를 조정할 때 뒤가 저절로 따라온다 — 네 값을
+ * 손으로 적어 두면 반드시 하나가 어긋난다.
+ */
+const HP0 = 900 * 3;
+const HP_STEP = 1.5;
+const HP = [HP0, HP0 * HP_STEP, HP0 * HP_STEP ** 2, HP0 * HP_STEP ** 3].map(Math.round);
 
 const RED: DragonSkin = {
   body: '#b5342a', belly: '#e6a15c', wing: '#8c2620', wingEdge: '#d9603f',
@@ -59,7 +78,7 @@ export const BOSSES: Record<BossKindId, BossDef> = {
     id: 'mid1',
     name: '3분 중간보스 · 붉은 새끼용',
     skin: RED,
-    hp: 900,
+    hp: HP[0],
     speed: 66,
     damage: 18,
     radius: 46,
@@ -74,7 +93,7 @@ export const BOSSES: Record<BossKindId, BossDef> = {
     id: 'mid2',
     name: '6분 중간보스 · 붉은 드래곤',
     skin: RED,
-    hp: 2400,
+    hp: HP[1],
     speed: 76,
     damage: 24,
     radius: 54,
@@ -89,7 +108,7 @@ export const BOSSES: Record<BossKindId, BossDef> = {
     id: 'final',
     name: '최종보스 · 황금 드래곤',
     skin: GOLD,
-    hp: 6000,
+    hp: HP[2],
     speed: 70,
     damage: 30,
     radius: 66,
@@ -99,6 +118,7 @@ export const BOSSES: Record<BossKindId, BossDef> = {
     breathTime: 2,
     breathRange: 360,
     breathDps: 26,
+    drain: { everySeconds: 3, amount: 1, label: '황금 드래곤의 저주 — 3초마다 체력 1 감소' },
   },
   hidden: {
     // 정답률이 아주 높은 학생에게만 열리는 진짜 마지막 상대.
@@ -106,7 +126,7 @@ export const BOSSES: Record<BossKindId, BossDef> = {
     id: 'hidden',
     name: '히든보스 · 칠흑의 드래곤',
     skin: BLACK,
-    hp: 9000,
+    hp: HP[3],
     speed: 82,
     damage: 34,
     radius: 72,
@@ -116,6 +136,7 @@ export const BOSSES: Record<BossKindId, BossDef> = {
     breathTime: 2.2,
     breathRange: 420,
     breathDps: 30,
+    drain: { everySeconds: 3, amount: 1, label: '칠흑의 저주 — 3초마다 체력 1 감소' },
   },
 };
 
@@ -148,6 +169,8 @@ export type Boss = {
   breathing: number;
   /** 불을 뿜는 방향(라디안) — 시작할 때 고정된다 */
   breathAngle: number;
+  /** 지속 피해 누적 시간 */
+  drainAcc: number;
 };
 
 export function makeBoss(): Boss {
@@ -171,5 +194,6 @@ export function makeBoss(): Boss {
     breathCd: 0,
     breathing: 0,
     breathAngle: 0,
+    drainAcc: 0,
   };
 }

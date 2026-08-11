@@ -118,7 +118,7 @@ export type RunEvent =
   /** 초월 수련 — 특별 문제 3개 */
   | { type: 'trial' }
   | { type: 'transcend' }
-  | { type: 'boss'; id: BossKindId; name: string }
+  | { type: 'boss'; id: BossKindId; name: string; drainLabel?: string }
   | { type: 'bossdown'; id: BossKindId }
   /** 중간보스를 제한 시간 안에 못 잡아 물러남 */
   | { type: 'bossflee'; id: BossKindId }
@@ -458,6 +458,7 @@ export class World {
     b.breathCd = def.breathEvery * 0.6; // 등장 직후 바로 뿜지는 않는다
     b.breathing = 0;
     b.breathAngle = 0;
+    b.drainAcc = 0;
     const atk = BOSS_ATTACKS[id];
     this.shotCd = atk.every * 0.75; // 등장하자마자 쏘지는 않는다
     this.shockCd = atk.shockEvery;
@@ -481,8 +482,21 @@ export class World {
       b.py = b.y;
     }
 
+    /**
+     * 잡몹을 즉시 치운다 — 보스전은 **일대일 무대**다.
+     *
+     * 울타리로 도망을 막아 두고 잡몹까지 남겨 두면, 좁은 원 안에서 수백 마리에
+     * 둘러싸여 보스를 볼 새도 없이 죽는다. 보석은 떨어뜨리지 않는다.
+     * 200마리 분량의 경험치가 한꺼번에 들어오면 보스전 도중에 레벨이 몇 개씩 올라
+     * 문제 오버레이가 연달아 뜬다.
+     */
+    this.enemies.forEach((e) => {
+      e.alive = false;
+    });
+    this.enemies.compact();
+
     this.timeFrozen = true; // 보스전 동안 타이머 정지
-    this.emit({ type: 'boss', id, name: def.name });
+    this.emit({ type: 'boss', id, name: def.name, drainLabel: def.drain?.label });
 
     // 최종보스는 등장과 동시에 방어막을 올린다
     this.checkShield();
@@ -901,6 +915,22 @@ export class World {
         b.breathCd = b.def.breathEvery;
         b.breathing = b.def.breathTime;
         b.breathAngle = Math.atan2(dy, dx); // 시작 시점 방향으로 고정 — 옆으로 피할 수 있다
+      }
+    }
+
+    // 지속 피해(디버프) — 최종·히든전에서 시간이 플레이어 편이 아니게 만든다.
+    // 무적 시간과 무관하게 들어간다. 피격이 아니라 저주이므로 회피 대상이 아니다
+    const drain = b.def.drain;
+    if (drain) {
+      b.drainAcc += dt;
+      while (b.drainAcc >= drain.everySeconds) {
+        b.drainAcc -= drain.everySeconds;
+        p.hp = Math.max(0, p.hp - drain.amount);
+        if (p.hp <= 0) {
+          this.over = 'dead';
+          this.emit({ type: 'gameover', reason: 'dead' });
+          return;
+        }
       }
     }
 

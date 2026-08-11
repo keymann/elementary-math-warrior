@@ -11,6 +11,7 @@
 import { FIXED_DT } from '../core/loop';
 import { makeRng } from '../core/rng';
 import { World } from '../game/world';
+import { BALANCE as B } from '../game/balance';
 import type { Upgrade } from '../game/upgrades';
 import { EVOLUTIONS } from '../game/evolution';
 import { EVOLVE_AT_LEVEL } from '../game/evolution';
@@ -96,7 +97,7 @@ export function runOnce(cfg: RunConfig): RunResult {
       // 보너스 문제 — 맞히면 아이템이 떨어진다
       questions++;
       if (rng() < cfg.accuracy) {
-        const kind = rng() < 0.5 ? 'magnet' : 'bomb';
+        const kind = rng() < B.special.magnetChance ? 'magnet' : 'bomb';
         const a = rng() * Math.PI * 2;
         world.dropPickup(kind, world.player.x + Math.cos(a) * 140, world.player.y + Math.sin(a) * 140);
       }
